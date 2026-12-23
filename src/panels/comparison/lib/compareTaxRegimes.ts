@@ -59,6 +59,7 @@ export function getTaxRegimeLabel(regime: TaxRegime, strings: Record<string, str
     reel_foncier: strings.taxReelFoncier || 'Réel foncier',
     lmnp_micro_bic: strings.taxLmnpMicro || 'LMNP micro-BIC',
     lmnp_reel: strings.taxLmnpReel || 'LMNP réel',
+    lmnp_reel_2027: strings.taxLmnpReel2027 || 'LMNP réel (règles 2027)',
     sci_ir: strings.taxReelFoncier || 'SCI IR',
     sci_is: strings.taxSciIs || 'SCI IS',
     bailleur_prive: strings.taxBailleurPrive || 'Bailleur Privé',

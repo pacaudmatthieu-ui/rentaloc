@@ -546,3 +546,55 @@ describe('différé et indicateurs de synthèse', () => {
     expect(avecDiffere.monthlyCashflowAfterTax).toBeLessThan(300)
   })
 })
+
+describe('LMNP réel — règles 2027 (LF 2027, art. 7)', () => {
+  const base = {
+    ownFunds: '0',
+    interestRate: '3',
+    monthlyRent: '2500',
+    vacancyRate: '0',
+    feesAmortizeYear1: false,
+  }
+
+  it("plafonne l'amortissement de l'immeuble à 10 000 €/an (bien à 600 k€ : 2,5 % × 480 k€ = 12 000 € → 10 000 €)", () => {
+    const actuel = computeYearlyTableData(makeValues({ ...base, purchasePrice: '600000', taxRegime: 'lmnp_reel' }))
+    const r2027 = computeYearlyTableData(makeValues({ ...base, purchasePrice: '600000', taxRegime: 'lmnp_reel_2027' }))
+    expect(actuel[0].depreciation).toBeCloseTo(12000, 0)
+    expect(r2027[0].depreciation).toBeCloseTo(10000, 0)
+    // Même loyers, même charges → l'impôt 2027 est plus élevé
+    expect(r2027[0].tax).toBeGreaterThan(actuel[0].tax)
+  })
+
+  it("ne plafonne pas un petit bien (base < 400 k€) : même amortissement qu'aujourd'hui", () => {
+    const actuel = computeYearlyTableData(makeValues({ ...base, purchasePrice: '150000', taxRegime: 'lmnp_reel' }))
+    const r2027 = computeYearlyTableData(makeValues({ ...base, purchasePrice: '150000', taxRegime: 'lmnp_reel_2027' }))
+    expect(r2027[0].depreciation).toBeCloseTo(actuel[0].depreciation, 6)
+  })
+
+  it("ne reporte plus l'amortissement non déduit (plus de réserve 39 C)", () => {
+    // Gros travaux déductibles ? Non : on crée un résultat avant amortissement faible
+    // avec un loyer bas, pour que l'amortissement dépasse le résultat.
+    const v = { ...base, purchasePrice: '300000', monthlyRent: '400' }
+    const actuel = computeYearlyTableData(makeValues({ ...v, taxRegime: 'lmnp_reel' }))
+    const r2027 = computeYearlyTableData(makeValues({ ...v, taxRegime: 'lmnp_reel_2027' }))
+    expect(actuel[5].depreciationReserve).toBeGreaterThan(0)
+    for (const row of r2027) expect(row.depreciationReserve).toBe(0)
+  })
+
+  it("à la revente, ne réintègre que les amortissements réellement déduits (impôt de PV ≤ LMNP réel actuel)", () => {
+    const v = { ...base, purchasePrice: '600000', resalePrice: '700000', resaleHoldingMonths: '120' }
+    const actuel = computeYearlyTableData(makeValues({ ...v, taxRegime: 'lmnp_reel' }))
+    const r2027 = computeYearlyTableData(makeValues({ ...v, taxRegime: 'lmnp_reel_2027' }))
+    const last = actuel.length - 1
+    expect(r2027[last].saleTax).toBeLessThanOrEqual(actuel[last].saleTax + 0.01)
+    expect(r2027[last].saleTax).toBeGreaterThan(0)
+  })
+
+  it('supporte CFE et frais de comptabilité comme le LMNP réel', () => {
+    const r = computeYearlyTableData(
+      makeValues({ ...base, purchasePrice: '150000', taxRegime: 'lmnp_reel_2027', annualCFE: '350', annualAccountingFees: '500' }),
+    )
+    expect(r[0].charges).toBeCloseTo(500, 2)
+    expect(r[1].charges).toBeCloseTo(850, 2)
+  })
+})

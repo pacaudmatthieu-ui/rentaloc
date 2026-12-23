@@ -6,6 +6,7 @@ const TAX_REGIMES = [
   'reel_foncier',
   'lmnp_micro_bic',
   'lmnp_reel',
+  'lmnp_reel_2027',
   'sci_ir',
   'sci_is',
   'bailleur_prive',
