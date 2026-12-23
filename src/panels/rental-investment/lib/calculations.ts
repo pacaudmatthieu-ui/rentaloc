@@ -6,7 +6,14 @@ import {
   FURNITURE_DEPRECIATION_RATE,
   BAILLEUR_PRIVE_BUILDING_RATE,
   BAILLEUR_PRIVE_TAX_CAP_EUR,
+  LMNP_2027_BUILDING_RATE_CAP,
+  LMNP_2027_BUILDING_CAP_EUR,
 } from './constants'
+
+/** LMNP au réel, règles actuelles ou règles 2027 (mêmes charges : CFE, comptable, frais année 1) */
+function isLmnpReel(regime: TaxRegime): boolean {
+  return regime === 'lmnp_reel' || regime === 'lmnp_reel_2027'
+}
 import {
   FLAT_TAX_RATE,
   MICRO_FONCIER_ABATTEMENT,
@@ -56,19 +63,31 @@ export function computeDepreciationForYear(
   let acquisitionFees = 0
 
   const useFeesYear1 =
-    feesAmortizeYear1 && (taxRegime === 'lmnp_reel' || taxRegime === 'sci_is')
+    feesAmortizeYear1 && (isLmnpReel(taxRegime) || taxRegime === 'sci_is')
 
   switch (taxRegime) {
     case 'lmnp_reel':
-    case 'sci_is':
-      building = useFeesYear1
-        ? buildingBaseWithoutFees * BUILDING_DEPRECIATION_RATE
-        : buildingBaseFull * BUILDING_DEPRECIATION_RATE
+    case 'lmnp_reel_2027':
+    case 'sci_is': {
+      const buildingBase = useFeesYear1 ? buildingBaseWithoutFees : buildingBaseFull
+      building = buildingBase * BUILDING_DEPRECIATION_RATE
+      if (taxRegime === 'lmnp_reel_2027') {
+        // LF 2027 : amortissement de l'immeuble déductible dans la limite de
+        // 2,5 %/an de la base hors terrain ET de 10 000 €/an par foyer.
+        // Le mobilier n'est pas visé par le texte (« l'amortissement de ces
+        // locaux ») : il reste amorti normalement.
+        building = Math.min(
+          building,
+          buildingBase * LMNP_2027_BUILDING_RATE_CAP,
+          LMNP_2027_BUILDING_CAP_EUR,
+        )
+      }
       furniture = furnitureBudget * FURNITURE_DEPRECIATION_RATE
       if (useFeesYear1 && yearIndex === 0) {
         acquisitionFees = notaryFees + agencyFees
       }
       break
+    }
     case 'reel_foncier':
     case 'sci_ir':
       // Pas d'amortissement comptable en réel foncier / SCI IR (location nue)
@@ -456,6 +475,35 @@ function applyFiscalYear(
       }
       break
     }
+    case 'lmnp_reel_2027': {
+      // BIC réel non professionnel — règles LF 2027 : l'amortissement (déjà
+      // plafonné en amont) ne peut toujours pas créer de déficit, mais la part
+      // non déduite est PERDUE : plus de réserve reportable (fin de l'art. 39 C
+      // pour les exercices clos à compter du 01/01/2027). Le déficit issu des
+      // charges reste reportable 10 ans sur les bénéfices de même nature.
+      const charges =
+        input.operatingCharges +
+        input.insuranceCost +
+        input.loanCostsYear1 +
+        input.acquisitionFeesExpensed
+      const resultBeforeDepreciation = input.cashIncome - input.interestPaid - charges
+      if (resultBeforeDepreciation < 0) {
+        addDeficit(state, input.y, -resultBeforeDepreciation)
+        result.base = resultBeforeDepreciation
+        result.taxable = 0
+        result.tax = 0
+      } else {
+        const depreciationUsed = Math.min(input.depreciation.total, resultBeforeDepreciation)
+        state.amortizationDeducted += depreciationUsed
+        result.depreciationUsed = depreciationUsed
+        result.base = resultBeforeDepreciation - depreciationUsed
+        const { taxable, used } = consumeDeficits(state, input.y, result.base)
+        result.carryforwardUsed = used
+        result.taxable = taxable
+        result.tax = taxable * tmiPlusSocial
+      }
+      break
+    }
     case 'reel_foncier':
     case 'sci_ir': {
       // Régime réel foncier (art. 156 CGI) :
@@ -607,12 +655,12 @@ function simulateYears(inputs: EngineInputs, numYears: number): EngineYearRow[] 
     // l'année d'acquisition (année de création d'activité)
     const isMeubleOuIS =
       inputs.taxRegime === 'lmnp_micro_bic' ||
-      inputs.taxRegime === 'lmnp_reel' ||
+      isLmnpReel(inputs.taxRegime) ||
       inputs.taxRegime === 'sci_is'
     const cfeCost = isMeubleOuIS && y >= 1 ? inputs.annualCFE * chargesFactor : 0
     // Frais de comptabilité : régimes réels avec liasse (LMNP réel, SCI IS)
     const accountingCost =
-      inputs.taxRegime === 'lmnp_reel' || inputs.taxRegime === 'sci_is'
+      isLmnpReel(inputs.taxRegime) || inputs.taxRegime === 'sci_is'
         ? inputs.annualAccountingFees * chargesFactor
         : 0
     const operatingCharges =
@@ -709,7 +757,7 @@ function computeSaleTaxForYear(
   }
 
   const amortizationToReintegrate =
-    inputs.taxRegime === 'lmnp_reel' ? row?.amortizationDeductedCum ?? 0 : 0
+    isLmnpReel(inputs.taxRegime) ? row?.amortizationDeductedCum ?? 0 : 0
   return computePVParticuliers(
     netSalePrice,
     inputs.acquisitionCostForPV,

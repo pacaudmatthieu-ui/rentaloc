@@ -46,6 +46,7 @@ const TAX_REGIME_OPTIONS: SimulationFormValues['taxRegime'][] = [
   'reel_foncier',
   'lmnp_micro_bic',
   'lmnp_reel',
+  'lmnp_reel_2027',
   'sci_ir',
   'sci_is',
   'bailleur_prive',
@@ -228,6 +229,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
     reel_foncier: strings.taxReelFoncier,
     lmnp_micro_bic: strings.taxLmnpMicro,
     lmnp_reel: strings.taxLmnpReel,
+    lmnp_reel_2027: strings.taxLmnpReel2027,
     sci_ir: strings.taxSciIr,
     sci_is: strings.taxSciIs,
     bailleur_prive: strings.taxBailleurPrive,
@@ -570,7 +572,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
             <FormField label={strings.marginalTaxRate} value={values.marginalTaxRate} onChange={handleChange('marginalTaxRate')} unit={strings.unitPercent} help={strings.helpTmi} invalidMessage={inv} />
             <FormField label={strings.socialChargesRate} value={values.socialChargesRate} onChange={handleChange('socialChargesRate')} unit={strings.unitPercent} help={strings.helpSocialCharges} invalidMessage={inv} />
             <FormField label={strings.corporateTaxRate} value={values.corporateTaxRate} onChange={handleChange('corporateTaxRate')} unit={strings.unitPercent} help={strings.helpCorporateTax} invalidMessage={inv} />
-            {(values.taxRegime === 'lmnp_reel' || values.taxRegime === 'sci_is') && (
+            {(values.taxRegime === 'lmnp_reel' || values.taxRegime === 'lmnp_reel_2027' || values.taxRegime === 'sci_is') && (
               <label className="form-field form-field-checkbox">
                 <input type="checkbox" checked={values.feesAmortizeYear1} onChange={handleFeesAmortizeYear1Change} />
                 <span>{strings.feesAmortizeYear1}</span>

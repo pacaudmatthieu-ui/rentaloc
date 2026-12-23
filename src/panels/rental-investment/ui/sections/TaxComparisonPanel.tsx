@@ -68,6 +68,11 @@ export function TaxComparisonPanel({
         eligible: true,
       },
       {
+        key: 'lmnp_reel_2027',
+        label: strings.taxLmnpReel2027,
+        eligible: true,
+      },
+      {
         key: 'sci_is',
         label: strings.taxSciIs,
         eligible: true,

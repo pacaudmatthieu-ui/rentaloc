@@ -63,6 +63,11 @@ opt-in RGPD, PDF, pack réalisme, charges sans pré-remplissage, estimateur trav
   amortissements LMNP (LF 2025, art. 150 VB III), surtaxe PV (art. 1609 nonies G),
   frais de cession déductibles (art. 150 VA), IRA = min(6 mois d'intérêts,
   3 % du CRD) (art. L313-47).
+- Régime `lmnp_reel_2027` (LF 2027, art. 7, adoptée 18/12/2026 sous réserve du
+  Conseil constitutionnel) : amortissement du bâti plafonné à min(2,5 % × base
+  hors terrain, 10 000 €/an/foyer), aucun report des amortissements non déduits
+  (plus de réserve 39 C), mobilier hors plafond, PV : réintégration des seuls
+  amortissements déduits. Constantes dans `lib/constants.ts`.
 - `src/panels/property-flip/lib/computeFlipResults.ts` — moteur MDB unifié
   (TVA sur marge art. 268 CGI, TVA récupérable, quote-part déductible).
 - `src/panels/rental-investment/model/types.ts` — `SimulationFormValues`
