@@ -46,5 +46,6 @@ jobs:
 
       - name: Purger le cache jsDelivr
         run: |
-          curl -fsS "https://purge.jsdelivr.net/gh/pacaudmatthieu-ui/rentaloc@main/dist-wp/rentaloc.js" || true
-          curl -fsS "https://purge.jsdelivr.net/gh/pacaudmatthieu-ui/rentaloc@main/dist-wp/rentaloc.css" || true
+          for f in version.json rentaloc.js rentaloc.css loader.js; do
+            curl -fsS "https://purge.jsdelivr.net/gh/pacaudmatthieu-ui/rentaloc@main/dist-wp/$f" || true
+          done

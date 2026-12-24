@@ -9,7 +9,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run",
-    "build:wp": "tsc -b && vite build --mode wp"
+    "build:wp": "tsc -b && vite build --mode wp && node scripts/wp-postbuild.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.103.3",

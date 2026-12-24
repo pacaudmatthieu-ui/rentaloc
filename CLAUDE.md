@@ -117,6 +117,11 @@ opt-in RGPD, PDF, pack réalisme, charges sans pré-remplissage, estimateur trav
   chaque push sur main puis purge jsDelivr. La page WordPress charge :
   `<div id="rentaloc-root"></div>` + le CSS/JS via
   https://cdn.jsdelivr.net/gh/pacaudmatthieu-ui/rentaloc@main/dist-wp/…
+- Anti-cache : jsDelivr laisse les navigateurs garder les fichiers 7 jours.
+  La page WordPress ne charge donc que `dist-wp/loader.js` (stable), qui lit
+  `dist-wp/version.json` en `cache: 'no-store'` puis charge rentaloc.css/js
+  avec `?v=<version>`. `scripts/wp-postbuild.mjs` (dans `build:wp`) génère
+  version.json et copie `wp/loader.js` ; le workflow purge les 4 fichiers.
 - Le portail de la modale d'import réapplique la classe `.rentaloc-app`.
 - api/subscribe.ts autorise le CORS depuis jmacademie.com (préflight OPTIONS).
 
