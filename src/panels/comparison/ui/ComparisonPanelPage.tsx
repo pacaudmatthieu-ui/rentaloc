@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Locale } from '../../../shared/types'
 import { ResultTile } from '../../../shared/ui'
 import { useComparisonStore } from '../../../shared/stores/useComparisonStore'
-import { calculateResults, computeIRRByYearData } from '../../rental-investment/lib/calculations'
+import { computeIRRByYearData } from '../../rental-investment/lib/calculations'
 import type { SimulationFormValues } from '../../rental-investment/model/types'
 import type { MarchandDeBiensValues } from '../../property-flip/model/types'
-import { computeFlipResults } from '../../property-flip/lib/computeFlipResults'
+import { calculateSimulation } from '../lib/calculateSimulation'
 import {
   detectBestScenario,
   getDefaultCriteria,
@@ -16,10 +16,11 @@ import {
   prepareComparisonExport,
   exportComparisonToJson,
 } from '../lib/exportComparison'
-import { compareStrategies } from '../lib/compareStrategies'
+import { compareStrategies, getStrategyExplanation } from '../lib/compareStrategies'
 import { compareTaxRegimes, getTaxRegimeLabel } from '../lib/compareTaxRegimes'
 import { saveCurrentSimulationComparisonId } from '../../../shared/utils/storage'
 import { ComparisonIRRChart, type ComparisonIRRDataPoint } from '../../../shared/ui'
+import './ComparisonPanelPage.css'
 
 interface ComparisonPanelPageProps {
   locale: Locale
@@ -91,47 +92,7 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
 
   // Calculate results for each simulation
   const calculatedResults = useMemo<CalculatedSimulation[]>(() => {
-    return simulations.map((sim) => {
-      if (sim.type === 'rental') {
-        try {
-          const results = calculateResults(sim.data as SimulationFormValues)
-          return {
-            ...sim,
-            calculated: results,
-          }
-        } catch {
-          return { ...sim, calculated: null }
-        }
-      } else {
-        // Marchand de biens : moteur de calcul unique (mêmes hypothèses et mêmes
-        // chiffres que le panneau MDB — notaire saisi, travaux détaillés, TVA…)
-        const flipData = sim.data as MarchandDeBiensValues
-        try {
-          const flip = computeFlipResults(flipData)
-          const marginRatio =
-            flip.totalCostForMarge > 0 ? flip.margeNetteAvantIS / flip.totalCostForMarge : 0
-          const annualizedReturn =
-            flip.durationMonths > 0
-              ? (Math.pow(1 + marginRatio, 12 / flip.durationMonths) - 1) * 100
-              : 0
-          return {
-            ...sim,
-            calculated: {
-              margin: flip.margePercent ?? 0,
-              totalProfit: flip.margeNetteAvantIS,
-              totalCost: flip.totalCostForMarge,
-              totalResale: flip.totalRevente,
-              financialCost: flip.financialCost,
-              loanAmount: flip.financementAmount,
-              monthlyPayment: flip.monthlyPayment,
-              annualizedReturn,
-            },
-          }
-        } catch {
-          return { ...sim, calculated: null }
-        }
-      }
-    })
+    return simulations.map(calculateSimulation)
   }, [simulations])
 
   // Comparison criteria state
@@ -258,7 +219,7 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
     if (hasFlip) {
       options.push(
         { value: 'margin', label: strings.comparisonCriteriaMargin },
-        { value: 'totalProfit', label: strings.comparisonCriteriaTotalProfit },
+        { value: 'totalProfit', label: strings.mbMargeNetteAvantIS },
         { value: 'monthlyPayment', label: strings.comparisonCriteriaMonthlyPayment },
         { value: 'loanAmount', label: strings.comparisonCriteriaLoanAmount },
       )
@@ -273,6 +234,18 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
         index === self.findIndex((o) => o.value === option.value),
     )
   }, [calculatedResults, strings])
+
+  const metricLabel =
+    criteriaOptions.find((o) => o.value === comparisonCriteria)?.label || comparisonCriteria
+  const bestLabel = bestScenario?.allNegative ? strings.bestScenarioLeastNegative : strings.bestScenario
+  const verdictTemplates = {
+    winner: bestScenario?.allNegative ? strings.bestScenarioAllNegative : `${strings.bestScenarioReason}: {criteria}`,
+    tie: strings.bestScenarioTie,
+    not_comparable: strings.bestScenarioNotComparable,
+  }
+  const verdict = bestScenario
+    ? verdictTemplates[bestScenario.noWinner ?? 'winner'].replace('{criteria}', metricLabel)
+    : null
 
   if (simulations.length === 0) {
     return (
@@ -306,11 +279,7 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
               {strings.strategyComparisonRentalVsFlip}
             </p>
           )}
-          {bestScenario && (
-            <p className="comparison-best-reason">
-              {strings.bestScenarioReason}: {criteriaOptions.find((o) => o.value === bestScenario.metric)?.label || bestScenario.metric}
-            </p>
-          )}
+          {verdict && <p className="comparison-best-reason">{verdict}</p>}
         </div>
         <div className="comparison-header-actions">
           <div className="comparison-criteria-selector">
@@ -339,6 +308,7 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
                 calculatedResults,
                 bestScenario || null,
                 comparisonCriteria,
+                metricLabel,
               )
               const dateStr = new Date().toISOString().split('T')[0]
               exportComparisonToJson(exportData, `comparison_${dateStr}.json`)
@@ -383,7 +353,7 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
                     {percentFormatter.format(strategyComparison.keyDifferences.cashflowVsMargin.flip.margin / 100)}
                   </span>
                   <span className="comparison-strategy-note">
-                    ({currencyFormatter.format(strategyComparison.keyDifferences.cashflowVsMargin.flip.totalProfit)} {strings.mbBeneficesNets || 'profit'})
+                    ({currencyFormatter.format(strategyComparison.keyDifferences.cashflowVsMargin.flip.netProfit)} {strings.mbBeneficesNets})
                   </span>
                 </div>
               )}
@@ -407,7 +377,7 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
               <h4>{strings.strategyComparisonProfitability}</h4>
               {strategyComparison.profitabilityComparison.rentalAnnualizedReturn !== undefined && (
                 <div className="comparison-strategy-metric">
-                  <span className="comparison-strategy-label">{strings.strategyComparisonRentalCashflow}:</span>
+                  <span className="comparison-strategy-label">{strings.strategyComparisonRentalNetYield}:</span>
                   <span className="comparison-strategy-value">
                     {percentFormatter.format(strategyComparison.profitabilityComparison.rentalAnnualizedReturn)}
                   </span>
@@ -421,7 +391,8 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
                   </span>
                 </div>
               )}
-              {strategyComparison.profitabilityComparison.moreProfitable && (
+              {(strategyComparison.profitabilityComparison.moreProfitable === 'rental' ||
+                strategyComparison.profitabilityComparison.moreProfitable === 'flip') && (
                 <div className="comparison-strategy-metric comparison-strategy-highlight">
                   <span className="comparison-strategy-label">{strings.strategyComparisonMoreProfitable}:</span>
                   <span className="comparison-strategy-value">
@@ -431,11 +402,9 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
                   </span>
                 </div>
               )}
-              {strategyComparison.profitabilityComparison.explanation && (
-                <div className="comparison-strategy-explanation">
-                  {strategyComparison.profitabilityComparison.explanation}
-                </div>
-              )}
+              <div className="comparison-strategy-explanation">
+                {getStrategyExplanation(strategyComparison.profitabilityComparison, strings, percentFormatter)}
+              </div>
             </div>
           </div>
         </div>
@@ -456,8 +425,8 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
                 <div className="comparison-column-header-title">
                   <h3>{sim.name}</h3>
                   {isBest && (
-                    <span className="comparison-best-badge" title={bestScenario?.reason}>
-                      {strings.bestScenario}
+                    <span className="comparison-best-badge" title={metricLabel}>
+                      {bestLabel}
                     </span>
                   )}
                 </div>
@@ -567,7 +536,7 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
                     )}
                     {sim.calculated.monthlyPayment !== undefined && (
                       <ResultTile
-                        label={strings.mbMonthlyPayment || 'Mensualité'}
+                        label={strings.comparisonMonthlyPaymentInsured}
                         value={currencyFormatter.format(sim.calculated.monthlyPayment)}
                       />
                     )}
@@ -583,9 +552,16 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
                     )}
                     {sim.calculated.totalProfit !== undefined && (
                       <ResultTile
-                        label={strings.mbBeneficesNets || 'Bénéfices nets'}
+                        label={strings.mbMargeNetteAvantIS}
                         value={currencyFormatter.format(sim.calculated.totalProfit)}
                         variant={sim.calculated.totalProfit > 0 ? 'positive' : 'negative'}
+                      />
+                    )}
+                    {sim.calculated.netProfit !== undefined && (
+                      <ResultTile
+                        label={strings.mbBeneficesNets}
+                        value={currencyFormatter.format(sim.calculated.netProfit)}
+                        variant={sim.calculated.netProfit > 0 ? 'positive' : 'negative'}
                       />
                     )}
                     {sim.calculated.totalCost !== undefined && (
@@ -615,7 +591,7 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
                   )}
                 </>
               ) : (
-                  <div className="comparison-error">Unable to calculate results</div>
+                  <div className="comparison-error">{strings.comparisonCalculationError}</div>
                 )}
               </div>
             </div>
@@ -650,39 +626,32 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
           <div className="comparison-strategy-section">
             <h3 className="comparison-strategy-title">{strings.taxRegimeComparisonTitle}</h3>
             
-            {taxRegimeComparison.bestRegime && taxRegimeComparison.taxSavings && (
+            {taxRegimeComparison.bestRegime && (
               <div className="comparison-tax-highlight">
                 <div className="comparison-tax-best">
                   <span className="comparison-tax-label">{strings.taxRegimeComparisonBestRegime}:</span>
                   <span className="comparison-tax-value">{taxRegimeComparison.bestRegime.taxRegimeLabel}</span>
                 </div>
-                {taxRegimeComparison.taxSavings.savings > 0 ? (
-                  <div className="comparison-tax-savings">
-                    <span className="comparison-tax-savings-amount">
-                      {strings.taxRegimeComparisonSavingsAmount.replace(
-                        '{amount}',
-                        currencyFormatter.format(taxRegimeComparison.taxSavings.savings),
-                      )}
-                    </span>
+                <div className="comparison-tax-savings">
+                  <span className="comparison-tax-savings-amount">
+                    {strings.taxRegimeComparisonCashAdvantage
+                      .replace('{amount}', currencyFormatter.format(taxRegimeComparison.bestRegime.cashAdvantage))
+                      .replace('{years}', String(taxRegimeComparison.bestRegime.years))
+                      .replace('{regime}', taxRegimeComparison.bestRegime.leastFavourableLabel)}
+                  </span>
+                  {taxRegimeComparison.bestRegime.taxSavings && (
                     <span className="comparison-tax-savings-percent">
-                      {strings.taxRegimeComparisonSavingsPercent.replace(
-                        '{percent}',
-                        taxRegimeComparison.taxSavings.savingsPercent.toFixed(1),
-                      )}
+                      {strings.taxRegimeComparisonTaxGap
+                        .replace('{amount}', currencyFormatter.format(taxRegimeComparison.bestRegime.taxSavings.amount))
+                        .replace('{percent}', percentFormatter.format(taxRegimeComparison.bestRegime.taxSavings.percent / 100))}
                     </span>
-                  </div>
-                ) : (
-                  <div className="comparison-tax-savings">
-                    <span className="comparison-tax-savings-amount">
-                      {taxRegimeComparison.hasDifferentRegimes 
-                        ? strings.taxRegimeComparisonNoSavings || 'No tax savings difference'
-                        : strings.taxRegimeComparisonSameRegime || 'All simulations use the same tax regime'}
-                    </span>
-                  </div>
-                )}
+                  )}
+                  {taxRegimeComparison.bestRegime.cashStaysInCompany && (
+                    <span className="comparison-tax-savings-percent">{strings.taxRegimeComparisonCashInCompany}</span>
+                  )}
+                </div>
               </div>
             )}
-
 
             {/* Yearly Tax Comparison Table */}
             <div className="comparison-tax-yearly-section">
@@ -699,6 +668,7 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
                       </th>
                     ))}
                     <th className="comparison-tax-total-header">{strings.taxRegimeComparisonTotalTaxOverPeriod}</th>
+                    <th className="comparison-tax-total-header">{strings.taxCumulativeCash}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -745,6 +715,13 @@ export function ComparisonPanelPage({ locale, strings, onOpenSimulation }: Compa
                         <td className="comparison-tax-total-cell">
                           <div className="comparison-tax-total-value">
                             {currencyFormatter.format(regime.totalTaxOverPeriod)}
+                          </div>
+                        </td>
+                        <td className="comparison-tax-total-cell">
+                          <div className="comparison-tax-total-value">
+                            {regime.cumulativeCash !== undefined
+                              ? currencyFormatter.format(regime.cumulativeCash)
+                              : '–'}
                           </div>
                         </td>
                       </tr>
