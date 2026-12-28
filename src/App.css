@@ -2813,7 +2813,8 @@
 
 .two-col {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* minmax(0, …) : sans lui, la largeur naturelle des champs fait sortir la colonne de la carte */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 0.85rem;
 }
 
@@ -2900,7 +2901,7 @@
 
 @media (max-width: 480px) {
   .two-col {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .app-header-side {
