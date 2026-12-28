@@ -2,6 +2,7 @@ import type { CalculatedSimulation } from './detectBestScenario'
 import type { ComparisonSimulation } from '../../../shared/types/comparison'
 import type { SimulationFormValues } from '../../rental-investment/model/types'
 import type { TaxRegime } from '../../../shared/types'
+import { toNumber } from '../../../shared/lib/format'
 import { computeYearlyTableData } from '../../rental-investment/lib/calculations'
 import type { MarchandDeBiensValues } from '../../property-flip/model/types'
 import { computeFlipResults } from '../../property-flip/lib/computeFlipResults'
@@ -27,23 +28,23 @@ export interface TaxRegimeComparisonResult {
     annualCashflow: number
     yearlyTaxData: YearlyTaxData[]
     totalTaxOverPeriod: number
+    /** Trésorerie cumulée après impôts, revente comprise — absente en marchand de biens */
+    cumulativeCash?: number
     resaleTax?: number
   }>
   bestRegime?: {
     simulationId: string
     taxRegime: TaxRegime
     taxRegimeLabel: string
-    annualTax: number
-    annualCashflowAfterTax: number
-    savings: number
-    totalTaxOverPeriod: number
-  }
-  taxSavings?: {
-    lowestTax: number
-    highestTax: number
-    savings: number
-    savingsPercent: number
-    cumulativeSavings: number
+    cumulativeCash: number
+    /** Trésorerie cumulée en plus par rapport au régime le moins favorable */
+    cashAdvantage: number
+    leastFavourableLabel: string
+    years: number
+    /** Économie d'impôt face à ce même régime — absente si elle n'a pas de sens */
+    taxSavings?: { amount: number; percent: number }
+    /** SCI IS sans retrait : l'argent reste en société, avant impôt sur les dividendes */
+    cashStaysInCompany: boolean
   }
   hasResaleSimulations: boolean
   hasPropertyFlippingSimulations: boolean
@@ -60,7 +61,7 @@ export function getTaxRegimeLabel(regime: TaxRegime, strings: Record<string, str
     lmnp_micro_bic: strings.taxLmnpMicro || 'LMNP micro-BIC',
     lmnp_reel: strings.taxLmnpReel || 'LMNP réel',
     lmnp_reel_2027: strings.taxLmnpReel2027 || 'LMNP réel (règles 2027)',
-    sci_ir: strings.taxReelFoncier || 'SCI IR',
+    sci_ir: strings.taxSciIr || 'SCI IR',
     sci_is: strings.taxSciIs || 'SCI IS',
     bailleur_prive: strings.taxBailleurPrive || 'Bailleur Privé',
   }
@@ -81,6 +82,63 @@ function calculatePropertyFlippingTaxes(
   return { totalTax: vatTax + corporateTax + flatTax, vatTax, corporateTax, flatTax }
 }
 
+/** Champs qui font varier la trésorerie sans rapport avec le régime fiscal */
+const SAME_PROJECT_FIELDS: (keyof SimulationFormValues)[] = [
+  'purchasePrice', 'ownFunds', 'interestRate', 'loanDurationMonths', 'resalePrice', 'resaleHoldingMonths',
+]
+
+function isSameProject(a: SimulationFormValues, b: SimulationFormValues): boolean {
+  return SAME_PROJECT_FIELDS.every((k) => toNumber(a[k] as string) === toNumber(b[k] as string))
+}
+
+/**
+ * Meilleur régime = trésorerie cumulée après impôts la plus élevée, comme dans le
+ * comparatif du panneau locatif. Rien n'est annoncé si les simulations ne sont pas
+ * comparables (durées ou projets différents) ou si les premières sont à égalité.
+ */
+function findBestRegime(
+  regimes: TaxRegimeComparisonResult['regimes'],
+  dataById: Map<string, SimulationFormValues>,
+): TaxRegimeComparisonResult['bestRegime'] {
+  const candidates = regimes.flatMap((r) => {
+    const data = dataById.get(r.simulationId)
+    return data && r.taxRegime !== 'none' && r.cumulativeCash !== undefined
+      ? [{ ...r, data, cumulativeCash: r.cumulativeCash }]
+      : []
+  })
+  if (new Set(candidates.map((r) => r.taxRegime)).size < 2) return undefined
+
+  const years = candidates[0].yearlyTaxData.length
+  const comparable = candidates.every(
+    (r) => r.yearlyTaxData.length === years && isSameProject(r.data, candidates[0].data),
+  )
+  if (!comparable) return undefined
+
+  const ranked = [...candidates].sort((a, b) => b.cumulativeCash - a.cumulativeCash)
+  const best = ranked[0]
+  if (Math.round(best.cumulativeCash) === Math.round(ranked[1].cumulativeCash)) return undefined
+
+  // Un impôt négatif (déficit imputé sur les autres revenus) fausserait le pourcentage
+  const worst = ranked[ranked.length - 1]
+  const taxGap = worst.totalTaxOverPeriod - best.totalTaxOverPeriod
+  const taxSavings =
+    best.totalTaxOverPeriod >= 0 && Math.round(taxGap) > 0
+      ? { amount: taxGap, percent: (taxGap / worst.totalTaxOverPeriod) * 100 }
+      : undefined
+
+  return {
+    simulationId: best.simulationId,
+    taxRegime: best.taxRegime,
+    taxRegimeLabel: best.taxRegimeLabel,
+    cumulativeCash: best.cumulativeCash,
+    cashAdvantage: best.cumulativeCash - worst.cumulativeCash,
+    leastFavourableLabel: worst.taxRegimeLabel,
+    years,
+    taxSavings,
+    cashStaysInCompany: best.taxRegime === 'sci_is' && !best.data.sciIsWithdrawFlatTax,
+  }
+}
+
 /**
  * Compare tax regimes across simulations with temporal data and resale taxes
  */
@@ -97,8 +155,8 @@ export function compareTaxRegimes(
     const original = originalSimulations.find((s) => s.id === sim.id)
     if (!original || original.type !== 'rental') return false
     const rentalData = original.data as SimulationFormValues
-    const resalePrice = parseFloat(rentalData.resalePrice || '0')
-    const resaleHoldingMonths = parseFloat(rentalData.resaleHoldingMonths || '0')
+    const resalePrice = toNumber(rentalData.resalePrice)
+    const resaleHoldingMonths = toNumber(rentalData.resaleHoldingMonths)
     return resalePrice > 0 && resaleHoldingMonths > 0
   })
 
@@ -140,6 +198,7 @@ export function compareTaxRegimes(
         annualCashflow: calculated.annualCashflow || 0,
         yearlyTaxData,
         totalTaxOverPeriod,
+        cumulativeCash: yearlyTaxData.reduce((sum, y) => sum + y.cashflowAfterTax, 0),
         resaleTax,
       }
     })
@@ -181,81 +240,20 @@ export function compareTaxRegimes(
   // Combine rental and property flipping regimes
   const allRegimes = [...regimes, ...flipRegimes]
 
-  if (allRegimes.length < 2) {
-    return {
-      hasDifferentRegimes: false,
-      regimes: allRegimes,
-      hasResaleSimulations,
-      hasPropertyFlippingSimulations: propertyFlippingSimulations.length > 0,
-    }
-  }
-
   // Check if there are different regimes (only for rental simulations)
-  const rentalRegimesOnly = regimes.map((r) => r.taxRegime)
-  const uniqueRegimes = new Set(rentalRegimesOnly)
-  const hasDifferentRegimes = uniqueRegimes.size > 1 || propertyFlippingSimulations.length > 0
+  const uniqueRegimes = new Set(regimes.map((r) => r.taxRegime))
 
-  // Find best regime (lowest total tax over period)
-  // Always calculate even if regimes are the same
-  let bestRegime: TaxRegimeComparisonResult['bestRegime'] | undefined
-  let taxSavings: TaxRegimeComparisonResult['taxSavings'] | undefined
-
-  if (allRegimes.length > 0) {
-    // Find regime with lowest total tax over period
-    const lowestTaxRegime = allRegimes.reduce((best, current) =>
-      current.totalTaxOverPeriod < best.totalTaxOverPeriod ? current : best,
-    )
-
-    // Find regime with highest total tax over period
-    const highestTaxRegime = allRegimes.reduce((worst, current) =>
-      current.totalTaxOverPeriod > worst.totalTaxOverPeriod ? current : worst,
-    )
-
-    const savings = highestTaxRegime.totalTaxOverPeriod - lowestTaxRegime.totalTaxOverPeriod
-    const savingsPercent =
-      highestTaxRegime.totalTaxOverPeriod > 0
-        ? (savings / highestTaxRegime.totalTaxOverPeriod) * 100
-        : 0
-
-    // Écart cumulé année par année — on ne compare que les simulations qui ont
-    // réellement des données pour l'année (une durée plus courte ne vaut pas 0 € d'impôt)
-    const maxYears = Math.max(...allRegimes.map((r) => r.yearlyTaxData.length))
-    let cumulativeSavings = 0
-    for (let year = 1; year <= maxYears; year++) {
-      const yearTaxes = allRegimes
-        .map((r) => r.yearlyTaxData.find((y) => y.year === year)?.totalTax)
-        .filter((t): t is number => t !== undefined)
-      if (yearTaxes.length >= 2) {
-        const minYearTax = Math.min(...yearTaxes)
-        const maxYearTax = Math.max(...yearTaxes)
-        cumulativeSavings += maxYearTax - minYearTax
-      }
-    }
-
-    bestRegime = {
-      simulationId: lowestTaxRegime.simulationId,
-      taxRegime: lowestTaxRegime.taxRegime,
-      taxRegimeLabel: lowestTaxRegime.taxRegimeLabel,
-      annualTax: lowestTaxRegime.annualTax,
-      annualCashflowAfterTax: lowestTaxRegime.annualCashflowAfterTax,
-      savings,
-      totalTaxOverPeriod: lowestTaxRegime.totalTaxOverPeriod,
-    }
-
-    taxSavings = {
-      lowestTax: lowestTaxRegime.totalTaxOverPeriod,
-      highestTax: highestTaxRegime.totalTaxOverPeriod,
-      savings,
-      savingsPercent,
-      cumulativeSavings,
-    }
-  }
+  const dataById = new Map(
+    originalSimulations
+      .filter((s) => s.type === 'rental')
+      .map((s) => [s.id, s.data as SimulationFormValues]),
+  )
 
   return {
-    hasDifferentRegimes,
+    hasDifferentRegimes:
+      allRegimes.length >= 2 && (uniqueRegimes.size > 1 || propertyFlippingSimulations.length > 0),
     regimes: allRegimes,
-    bestRegime,
-    taxSavings,
+    bestRegime: findBestRegime(regimes, dataById),
     hasResaleSimulations,
     hasPropertyFlippingSimulations: propertyFlippingSimulations.length > 0,
   }

@@ -14,6 +14,7 @@ import type { SimulationFormValues } from '../../panels/rental-investment/model/
 import type { MarchandDeBiensValues } from '../../panels/property-flip/model/types'
 import { calculateResults } from '../../panels/rental-investment/lib/calculations'
 import { computeFlipResults } from '../../panels/property-flip/lib/computeFlipResults'
+import { withMarchandDefaults } from '../../panels/property-flip/model/types'
 
 interface ComparisonStore {
   simulations: ComparisonSimulation[]
@@ -27,6 +28,9 @@ interface ComparisonStore {
   isInComparison: (type: SimulationType, data: SimulationFormValues | MarchandDeBiensValues) => boolean
   updateSimulationData: (type: SimulationType, data: SimulationFormValues | MarchandDeBiensValues) => void
   findSimulationByData: (type: SimulationType, data: SimulationFormValues | MarchandDeBiensValues) => ComparisonSimulation | undefined
+  /** À appeler AVANT de remplacer la saisie par un autre projet (exemple, import,
+   *  sauvegarde, lien partagé) : la simulation comparée ne suit plus la saisie. */
+  detachCurrentSimulation: () => void
 }
 
 /**
@@ -78,6 +82,34 @@ function createDataHash(type: SimulationType, data: SimulationFormValues | March
   return hash.toString(36)
 }
 
+/** Même saisie, aux champs près qui n'existaient pas encore sur l'une des deux */
+function isSameProject(
+  type: SimulationType,
+  a: SimulationFormValues | MarchandDeBiensValues,
+  b: SimulationFormValues | MarchandDeBiensValues,
+): boolean {
+  const normalize = (data: SimulationFormValues | MarchandDeBiensValues) =>
+    (type === 'property-flipping'
+      ? withMarchandDefaults(data as MarchandDeBiensValues)
+      : data) as Record<string, unknown>
+  const left = normalize(a)
+  const right = normalize(b)
+  return Object.keys(left).every(
+    (k) => !(k in right) || JSON.stringify(left[k]) === JSON.stringify(right[k]),
+  )
+}
+
+/** Premier numéro libre : après une suppression, le nombre de simulations ne suffit plus */
+function generateFreeName(type: SimulationType, simulations: ComparisonSimulation[]): string {
+  const taken = new Set(simulations.map((s) => s.name))
+  let index = simulations.length
+  while (taken.has(generateComparisonName(type, index))) index++
+  return generateComparisonName(type, index)
+}
+
+/** Identifiant de comparaison déjà vu avec SES données depuis le chargement de la page */
+let confirmedComparisonId: string | null = null
+
 export const useComparisonStore = create<ComparisonStore>((set, get) => ({
   simulations: [],
   initialized: false,
@@ -99,12 +131,9 @@ export const useComparisonStore = create<ComparisonStore>((set, get) => ({
   },
 
   addToComparison: (type, data) => {
-    const state = get()
-    
     // Initialize if not already done
-    if (!state.initialized) {
-      state.initialize()
-    }
+    if (!get().initialized) get().initialize()
+    const state = get()
     
     // Check if already in comparison (by data hash or stored ID)
     const dataHash = createDataHash(type, data)
@@ -124,7 +153,7 @@ export const useComparisonStore = create<ComparisonStore>((set, get) => ({
     
     // Create new comparison simulation
     const id = generateComparisonId()
-    const name = generateComparisonName(type, state.simulations.length)
+    const name = generateFreeName(type, state.simulations)
     const previewMetrics = calculatePreviewMetrics(type, data)
     
     const newSimulation: ComparisonSimulation = {
@@ -174,10 +203,8 @@ export const useComparisonStore = create<ComparisonStore>((set, get) => ({
   },
 
   findSimulationByData: (type, data) => {
+    if (!get().initialized) get().initialize()
     const state = get()
-    if (!state.initialized) {
-      state.initialize()
-    }
     
     // First, try to find by stored comparison ID (for simulations opened from comparison)
     const storedComparisonId = loadCurrentSimulationComparisonId()
@@ -210,11 +237,15 @@ export const useComparisonStore = create<ComparisonStore>((set, get) => ({
     return found !== undefined
   },
 
+  detachCurrentSimulation: () => {
+    saveCurrentSimulationComparisonId(null)
+    // Nouvelle référence : les panneaux recalculent « déjà dans la comparaison »
+    set({ simulations: [...get().simulations] })
+  },
+
   updateSimulationData: (type, data) => {
+    if (!get().initialized) get().initialize()
     const state = get()
-    if (!state.initialized) {
-      state.initialize()
-    }
     
     // First, try to find by stored comparison ID (for simulations opened from comparison)
     const storedComparisonId = loadCurrentSimulationComparisonId()
@@ -222,6 +253,16 @@ export const useComparisonStore = create<ComparisonStore>((set, get) => ({
     
     if (storedComparisonId) {
       foundSim = state.simulations.find((sim) => sim.id === storedComparisonId && sim.type === type)
+      // L'identifiant survit au rechargement de la page. Si la première saisie vue
+      // n'est pas celle de la simulation comparée, un autre projet a pris sa place
+      // (lien partagé) : on se détache au lieu de l'écraser.
+      if (foundSim && confirmedComparisonId !== storedComparisonId) {
+        if (!isSameProject(type, foundSim.data, data)) {
+          state.detachCurrentSimulation()
+          return
+        }
+        confirmedComparisonId = storedComparisonId
+      }
     }
     
     // If not found by ID, try to find by data matching

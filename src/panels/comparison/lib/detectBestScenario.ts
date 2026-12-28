@@ -19,7 +19,10 @@ export interface CalculatedSimulation {
     netYield?: number
     annualCashflow?: number
     margin?: number
+    /** Marchand de biens : marge nette avant IS */
     totalProfit?: number
+    /** Marchand de biens : bénéfice net après IS */
+    netProfit?: number
     totalCost?: number
     annualTax?: number
     annualCashflowAfterTax?: number
@@ -33,10 +36,24 @@ export interface CalculatedSimulation {
 }
 
 export interface BestScenarioResult {
+  /** Vide quand aucun gagnant ne peut être annoncé (voir noWinner) */
   bestSimulationIds: string[]
   metric: ComparisonCriteria
-  value: number
-  reason: string
+  /** null quand le critère n'existe pas pour toutes les simulations */
+  value: number | null
+  /** 'tie' : égalité ; 'not_comparable' : critère absent d'au moins une simulation */
+  noWinner?: 'tie' | 'not_comparable'
+  /** Même la meilleure simulation est négative sur ce critère : « la moins négative » */
+  allNegative: boolean
+}
+
+const LOWER_IS_BETTER: ComparisonCriteria[] = ['totalCost', 'annualTax', 'monthlyPayment', 'loanAmount']
+
+/** Valeur telle qu'affichée (0,1 % ou 1 €) : deux chiffres identiques à l'écran sont à égalité */
+function toDisplayedValue(criteria: ComparisonCriteria, value: number): number {
+  if (criteria === 'netYield' || criteria === 'grossYield') return Math.round(value * 1000)
+  if (criteria === 'margin') return Math.round(value * 10)
+  return Math.round(value)
 }
 
 /**
@@ -46,64 +63,31 @@ export function detectBestScenario(
   simulations: CalculatedSimulation[],
   criteria: ComparisonCriteria,
 ): BestScenarioResult | null {
-  if (simulations.length === 0) return null
-
-  // Filter simulations with valid calculations
-  const validSimulations = simulations.filter(
-    (sim) => sim.calculated !== null,
+  const metricValues = simulations.map((sim) => ({ id: sim.id, value: getMetricValue(sim, criteria) }))
+  const validValues = metricValues.filter(
+    (v): v is { id: string; value: number } => v.value !== null && Number.isFinite(v.value),
   )
-
-  if (validSimulations.length === 0) return null
-
-  // Determine if higher or lower is better
-  const higherIsBetter = [
-    'netYield',
-    'grossYield',
-    'annualCashflow',
-    'margin',
-    'totalProfit',
-    'annualCashflowAfterTax',
-  ].includes(criteria)
-
-  const lowerIsBetter = ['totalCost', 'annualTax', 'monthlyPayment', 'loanAmount'].includes(criteria)
-
-  // Extract metric values
-  const metricValues = validSimulations.map((sim) => {
-    const value = getMetricValue(sim, criteria)
-    return {
-      id: sim.id,
-      value,
-      valid: value !== null && !isNaN(value),
-    }
-  })
-
-  // Filter valid values
-  const validValues = metricValues.filter((v) => v.valid)
   if (validValues.length === 0) return null
 
-  // Find best value
-  let bestValue: number
-  if (higherIsBetter) {
-    bestValue = Math.max(...validValues.map((v) => v.value!))
-  } else if (lowerIsBetter) {
-    bestValue = Math.min(...validValues.map((v) => v.value!))
-  } else {
-    return null
+  // Un critère propre à un type de projet ne départage pas les deux types
+  if (validValues.length < metricValues.length) {
+    return { bestSimulationIds: [], metric: criteria, value: null, noWinner: 'not_comparable', allNegative: false }
   }
 
-  // Find all simulations with best value (handle ties)
-  const bestSimulationIds = validValues
-    .filter((v) => v.value === bestValue)
-    .map((v) => v.id)
-
-  // Generate reason
-  const reason = generateReason(criteria, bestValue, higherIsBetter)
+  const lowerIsBetter = LOWER_IS_BETTER.includes(criteria)
+  const values = validValues.map((v) => v.value)
+  const bestValue = lowerIsBetter ? Math.min(...values) : Math.max(...values)
+  const best = validValues.filter(
+    (v) => toDisplayedValue(criteria, v.value) === toDisplayedValue(criteria, bestValue),
+  )
+  const isTie = best.length > 1
 
   return {
-    bestSimulationIds,
+    bestSimulationIds: isTie ? [] : best.map((v) => v.id),
     metric: criteria,
     value: bestValue,
-    reason,
+    noWinner: isTie ? 'tie' : undefined,
+    allNegative: !lowerIsBetter && toDisplayedValue(criteria, bestValue) < 0,
   }
 }
 
@@ -143,33 +127,6 @@ function getMetricValue(
 }
 
 /**
- * Generate human-readable reason for best scenario
- */
-function generateReason(
-  criteria: ComparisonCriteria,
-  _value: number,
-  higherIsBetter: boolean,
-): string {
-  const criteriaLabels: Record<ComparisonCriteria, string> = {
-    netYield: 'Net Yield',
-    grossYield: 'Gross Yield',
-    annualCashflow: 'Annual Cashflow',
-    margin: 'Margin',
-    totalProfit: 'Total Profit',
-    totalCost: 'Total Cost',
-    annualTax: 'Annual Tax',
-    annualCashflowAfterTax: 'Annual Cashflow After Tax',
-    monthlyPayment: 'Monthly Payment',
-    loanAmount: 'Loan Amount',
-  }
-
-  const label = criteriaLabels[criteria] || criteria
-  const direction = higherIsBetter ? 'highest' : 'lowest'
-
-  return `${direction} ${label}`
-}
-
-/**
  * Get default criteria based on simulation type
  */
 export function getDefaultCriteria(
@@ -183,6 +140,6 @@ export function getDefaultCriteria(
   const allFlip = simulations.every((sim) => sim.type === 'property-flipping')
   if (allFlip) return 'margin'
 
-  // Mixed types: use annualCashflow as it's comparable
+  // Types mélangés : aucun critère de rentabilité commun, la section « stratégies » compare
   return 'annualCashflow'
 }

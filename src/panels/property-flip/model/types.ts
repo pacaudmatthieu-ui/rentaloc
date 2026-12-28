@@ -30,10 +30,19 @@ export type LotItem = {
 /** @deprecated Use LotItem instead */
 export type ApartmentItem = LotItem
 
+/** Taux de TVA proposés sur une ligne de charge ('0' = sans TVA : impôts, assurance, frais bancaires…) */
+export const EXTRA_CHARGE_VAT_RATES = ['0', '5.5', '10', '20'] as const
+
+export type ExtraChargeVatRate = (typeof EXTRA_CHARGE_VAT_RATES)[number]
+
+export const EXTRA_CHARGE_DEFAULT_VAT_RATE: ExtraChargeVatRate = '20'
+
 export type ExtraChargeItem = {
   id: string
   label: string
   amount: string
+  /** Absent sur les anciennes sauvegardes = 20 % */
+  vatRate?: ExtraChargeVatRate
 }
 
 export type MarchandDeBiensValues = {
@@ -105,4 +114,28 @@ export const MB_INITIAL: MarchandDeBiensValues = {
   apportPercent: '20',
   ratePerYear: '8',
   durationMonths: '12',
+}
+
+/**
+ * Complète une simulation chargée (sauvegarde, import, lien partagé) dont
+ * certains champs n'existaient pas encore. Les travaux absents restent vides :
+ * ne pas inventer les 25 000 € de l'exemple. Identifiants déterministes pour
+ * que deux lectures de la même simulation donnent le même résultat.
+ */
+export function withMarchandDefaults(data: MarchandDeBiensValues): MarchandDeBiensValues {
+  return {
+    ...MB_INITIAL,
+    ...data,
+    travauxHT: data.travauxHT ?? '',
+    apartments: (data.apartments ?? MB_INITIAL.apartments).map((a, i) => ({
+      ...a,
+      id: a.id || `lot-${i}`,
+      tvaRegime: a.tvaRegime ?? 'marge',
+    })),
+    extraCharges: (data.extraCharges ?? []).map((c, i) => ({
+      ...c,
+      id: c.id || `charge-${i}`,
+      vatRate: c.vatRate ?? EXTRA_CHARGE_DEFAULT_VAT_RATE,
+    })),
+  }
 }
