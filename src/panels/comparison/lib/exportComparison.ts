@@ -10,7 +10,7 @@ export interface ComparisonExportData {
     bestScenario?: {
       simulationIds: string[]
       metric: string
-      value: number
+      value: number | null
       reason: string
     }
   }
@@ -32,18 +32,19 @@ export function prepareComparisonExport(
   calculatedResults: CalculatedSimulation[],
   bestScenario: BestScenarioResult | null,
   comparisonCriteria?: string,
+  criteriaLabel?: string,
 ): ComparisonExportData {
   return {
     metadata: {
       exportDate: new Date().toISOString(),
       simulationCount: simulations.length,
       comparisonCriteria,
-      bestScenario: bestScenario
+      bestScenario: bestScenario && bestScenario.bestSimulationIds.length > 0
         ? {
             simulationIds: bestScenario.bestSimulationIds,
             metric: bestScenario.metric,
             value: bestScenario.value,
-            reason: bestScenario.reason,
+            reason: criteriaLabel ?? bestScenario.metric,
           }
         : undefined,
     },
@@ -62,6 +63,7 @@ export function prepareComparisonExport(
               annualCashflow: calculated.calculated.annualCashflow,
               margin: calculated.calculated.margin,
               totalProfit: calculated.calculated.totalProfit,
+              netProfit: calculated.calculated.netProfit,
               totalCost: calculated.calculated.totalCost,
               annualTax: calculated.calculated.annualTax,
               annualCashflowAfterTax: calculated.calculated.annualCashflowAfterTax,

@@ -119,7 +119,7 @@ export function MargeVatTable({ results: r, currencyFormatter, strings }: MargeV
               <VatTooltip
                 lines={[
                   `TVA ${strings.vatTooltipTravaux} = ${currencyFormatter.format(r.tvaTravaux)}`,
-                  `TVA charges (20%) = ${currencyFormatter.format(r.autresChargesHT * 0.2)}`,
+                  `TVA charges = ${currencyFormatter.format(r.tvaAutresCharges)}`,
                   `TVA ${strings.vatTooltipAgence} (20%) = ${currencyFormatter.format(r.agencyFees * (0.2 / 1.2))}`,
                   `Sous-total = ${currencyFormatter.format(r.tvaDeductibleBrute)}`,
                   `Part déductible (CA taxé ${deductiblePercent}%) = ${currencyFormatter.format(r.tvaDeductible)}`,

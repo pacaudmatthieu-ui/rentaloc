@@ -3,6 +3,7 @@ import {
   calculateResults,
   computeAmortizationSchedule,
   computeIRRByYearData,
+  computeYearlyChartData,
   computeYearlyTableData,
 } from './calculations'
 import type { SimulationFormValues } from '../model/types'
@@ -176,8 +177,8 @@ describe('charges récupérables (F8)', () => {
         taxRegime: 'lmnp_micro_bic',
       }),
     )
-    // Base = 14 400 × 50 % = 7 200 → impôt = 7 200 × 47,2 %
-    expect(r.annualTax).toBeCloseTo(7200 * 0.472, 2)
+    // Base = 14 400 × 50 % = 7 200 → impôt = 7 200 × 48,6 % (PS du meublé : 18,6 %)
+    expect(r.annualTax).toBeCloseTo(7200 * 0.486, 2)
   })
 })
 
@@ -306,8 +307,8 @@ describe('plus-value à la revente', () => {
     expect(year1.details?.annualCashflows).toHaveLength(1)
     // Les loyers de l'année 1 sont bien comptés
     expect(year1.details?.annualCashflows[0].revenue).toBeCloseTo(9600, 0)
-    // L'impôt de cession suit le régime des particuliers (PV 10 000 € → 19 % + 17,2 %)
-    expect(year1.details?.saleTax).toBeCloseTo(10000 * 0.362, 0)
+    // PV des particuliers : 110 000 − (100 000 + forfait frais 7 500) = 2 500 € → 19 % + 17,2 %
+    expect(year1.details?.saleTax).toBeCloseTo(2500 * 0.362, 4)
   })
 })
 
@@ -600,7 +601,7 @@ describe('LMNP réel — règles 2027 (LF 2027, art. 7)', () => {
   })
 })
 
-describe("taux d'amortissement du bâti (LMNP réel)", () => {
+describe("taux d'amortissement du bâti (LMNP réel et SCI IS)", () => {
   const base = {
     purchasePrice: '180000',
     ownFunds: '180000',
@@ -608,13 +609,14 @@ describe("taux d'amortissement du bâti (LMNP réel)", () => {
     feesAmortizeYear1: false,
   }
 
-  it('vide ou absent = 3,5 % en LMNP réel ; la SCI IS reste à 2,5 %', () => {
+  it('vide ou absent = 3,5 %, sinon le taux saisi, en LMNP réel comme en SCI IS', () => {
     const premier = (v: Partial<SimulationFormValues>) => computeYearlyTableData(makeValues({ ...base, ...v }))[0]
     expect(premier({ taxRegime: 'lmnp_reel', buildingDepreciationPercent: '' }).depreciation).toBeCloseTo(144000 * 0.035, 4)
     expect(premier({ taxRegime: 'lmnp_reel', buildingDepreciationPercent: undefined }).depreciation).toBeCloseTo(144000 * 0.035, 4)
     expect(premier({ taxRegime: 'lmnp_reel', buildingDepreciationPercent: '4' }).depreciation).toBeCloseTo(144000 * 0.04, 4)
     expect(premier({ taxRegime: 'lmnp_reel', buildingDepreciationPercent: '0' }).depreciation).toBe(0)
-    expect(premier({ taxRegime: 'sci_is', buildingDepreciationPercent: '4' }).depreciation).toBeCloseTo(144000 * 0.025, 4)
+    expect(premier({ taxRegime: 'sci_is', buildingDepreciationPercent: '' }).depreciation).toBeCloseTo(144000 * 0.035, 4)
+    expect(premier({ taxRegime: 'sci_is', buildingDepreciationPercent: '4' }).depreciation).toBeCloseTo(144000 * 0.04, 4)
   })
 
   it('exemple publié (180 k€, 4 %, résultat 5 000 €) : 5 000 € déduits et 760 € reportés, contre 3 600 € déduits et 2 160 € perdus en 2027', () => {
@@ -636,5 +638,237 @@ describe("taux d'amortissement du bâti (LMNP réel)", () => {
     expect(rows[9].depreciation).toBeCloseTo(14400 + 1000, 4)
     expect(rows[10].depreciation).toBeCloseTo(0, 4)
     expect(rows.reduce((s, r) => s + r.depreciation, 0)).toBeCloseTo(144000 + 10000, 4)
+  })
+
+  it('SCI IS : amortir plus vite baisse l’impôt sur les loyers mais augmente celui de la revente', () => {
+    const v = { ...base, taxRegime: 'sci_is' as const, resalePrice: '250000', resaleHoldingMonths: '120' }
+    const lent = computeYearlyTableData(makeValues({ ...v, buildingDepreciationPercent: '2,5' }))
+    const rapide = computeYearlyTableData(makeValues({ ...v, buildingDepreciationPercent: '3,5' }))
+    const loyers = (rows: typeof lent) => rows.reduce((s, r) => s + r.tax, 0)
+    expect(loyers(rapide)).toBeLessThan(loyers(lent))
+    expect(rapide[9].saleTax).toBeGreaterThan(lent[9].saleTax)
+  })
+})
+
+describe('audit du 28/12/2026 — erreurs corrigées', () => {
+  const total = (rows: { tax: number }[]) => rows.reduce((sum, r) => sum + r.tax, 0)
+  const last = <T,>(rows: T[]) => rows[rows.length - 1]
+  // Bien à 200 000 € payé comptant, 16 000 € de notaire, revendu 260 000 € à 10 ans
+  const comptant = {
+    purchasePrice: '200000',
+    notaryFeesOverride: '16000',
+    ownFunds: '216000',
+    monthlyRent: '1500',
+    buildingDepreciationPercent: '3,5',
+    resalePrice: '260000',
+    resaleHoldingMonths: '120',
+  }
+  // Abattements à 10 ans : 30 % (IR) et 8,25 % (PS)
+  const impotPV10ans = (gain: number) => gain * 0.7 * 0.19 + gain * 0.9175 * 0.172
+
+  it('lit les montants avec espaces, virgule et symbole €', () => {
+    const ref = calculateResults(makeValues({ purchasePrice: '150000', monthlyRent: '1200', notaryFeesOverride: '11500.5' }))
+    const fr = calculateResults(makeValues({ purchasePrice: '150 000 €', monthlyRent: '1\u202f200', notaryFeesOverride: '11 500,50' }))
+    expect(fr).toEqual(ref)
+  })
+
+  it('durée de prêt vide pendant la saisie : 20 ans, pas 1 mois', () => {
+    const v = { interestRate: '3,4', monthlyRent: '700' }
+    expect(calculateResults(makeValues({ ...v, loanDurationMonths: '' }))).toEqual(
+      calculateResults(makeValues({ ...v, loanDurationMonths: '240' })),
+    )
+  })
+
+  it('prélèvements sociaux : 18,6 % en meublé, 17,2 % en nu, y compris pour les anciennes sauvegardes', () => {
+    const impot = (taxRegime: SimulationFormValues['taxRegime'], socialChargesRate: string) =>
+      calculateResults(makeValues({ monthlyRent: '1000', ownFunds: '100000', taxRegime, socialChargesRate })).annualTax
+    for (const saisie of ['', '17.2', '18,6']) {
+      expect(impot('lmnp_micro_bic', saisie)).toBeCloseTo(6000 * 0.486, 4)
+      expect(impot('micro_foncier', saisie)).toBeCloseTo(8400 * 0.472, 4)
+    }
+    expect(impot('lmnp_micro_bic', '10')).toBeCloseTo(6000 * 0.4, 4)
+  })
+
+  it('réel foncier : les travaux sont déduits (30 000 € : −3 210 €, puis 330,40 €, puis 4 720 €)', () => {
+    const v = makeValues({ renovationBudget: '30000', ownFunds: '130000', monthlyRent: '1000', annualPropertyTax: '2000', taxRegime: 'reel_foncier' })
+    const taxes = computeYearlyTableData(v).map((r) => r.tax)
+    expect(taxes[0]).toBeCloseTo(-3210, 4)
+    expect(taxes[1]).toBeCloseTo(330.4, 4)
+    expect(taxes[2]).toBeCloseTo(4720, 4)
+    // La synthèse ne doit pas présenter l'économie d'impôt de l'année 1 comme le rythme normal
+    expect(calculateResults(v).referenceYear).toBe(2)
+  })
+
+  it("LMNP réel : les intérêts d'un différé total sont déduits quand ils courent", () => {
+    const rows = computeYearlyTableData(
+      makeValues({ purchasePrice: '200000', interestRate: '3,6', loanDurationMonths: '264', deferralMonths: '24', deferralType: 'total', monthlyRent: '1500', taxRegime: 'lmnp_reel' }),
+    )
+    const m = 0.036 / 12
+    const interets1 = 200000 * (Math.pow(1 + m, 12) - 1)
+    expect(rows[0].tax).toBeCloseTo((18000 - interets1 - 4000) * 0.486, 2)
+  })
+
+  it('les travaux sont amortis en totalité, sans part de terrain', () => {
+    const v = { renovationBudget: '60000', ownFunds: '160000', buildingDepreciationPercent: '3,5' }
+    for (const taxRegime of ['lmnp_reel', 'sci_is'] as const) {
+      expect(computeYearlyTableData(makeValues({ ...v, taxRegime }))[0].depreciation).toBeCloseTo(4900, 4)
+    }
+  })
+
+  it('bailleur privé : 8 000 € plafonnent la déduction, base hors frais', () => {
+    const impot = (prix: number, loyer: string) =>
+      calculateResults(makeValues({ purchasePrice: String(prix), notaryFeesOverride: String(prix * 0.08), ownFunds: String(prix * 1.08), monthlyRent: loyer, taxRegime: 'bailleur_prive' })).annualTax
+    expect(impot(400000, '2000')).toBeCloseTo((24000 - 8000) * 0.472, 4)
+    expect(impot(200000, '1000')).toBeCloseTo((12000 - 4800) * 0.472, 4)
+  })
+
+  it('plafond micro-BIC : 83 600 €', () => {
+    const depasse = (monthlyRent: string) => calculateResults(makeValues({ monthlyRent, taxRegime: 'lmnp_micro_bic' })).microBicCapExceeded
+    expect(depasse('6900')).toBe(false)
+    expect(depasse('7000')).toBe(true)
+  })
+
+  it('plus-value en nom propre : forfaits de 7,5 % et 15 % quand ils sont plus favorables', () => {
+    // 260 000 − (200 000 + 16 000 réels + 30 000 forfait travaux) = 14 000
+    const nue = computeYearlyTableData(makeValues({ ...comptant, taxRegime: 'lmnp_micro_bic' }))
+    expect(last(nue).saleTax).toBeCloseTo(impotPV10ans(14000), 4)
+    // Notaire réduit à 6 000 € : le forfait de 15 000 € l'emporte
+    const reduit = computeYearlyTableData(makeValues({ ...comptant, notaryFeesOverride: '6000', ownFunds: '206000', taxRegime: 'lmnp_micro_bic' }))
+    expect(last(reduit).saleTax).toBeCloseTo(impotPV10ans(15000), 4)
+    // Le forfait travaux exige plus de 5 ans : absent à 5 ans, présent à 6 ans
+    const a5 = computeYearlyTableData(makeValues({ ...comptant, resaleHoldingMonths: '60', taxRegime: 'lmnp_micro_bic' }))
+    expect(last(a5).saleTax).toBeCloseTo(44000 * 0.362, 4)
+  })
+
+  it("LMNP réel : seul l'amortissement du prix d'achat est réintégré, ni le mobilier ni les travaux au forfait", () => {
+    // Amortissement du prix d'achat : 216 000 × 80 % × 3,5 % × 10 = 60 480
+    const gain = 260000 - (200000 + 16000 + 30000 - 60480)
+    const attendu = impotPV10ans(gain) + (gain * 0.7 * 0.02 - (60000 - gain * 0.7) / 20)
+    const sale = (o: Partial<SimulationFormValues>) => last(computeYearlyTableData(makeValues({ ...comptant, taxRegime: 'lmnp_reel', ...o }))).saleTax
+    expect(sale({})).toBeCloseTo(attendu, 2)
+    expect(sale({ furnitureBudget: '10000', ownFunds: '226000' })).toBeCloseTo(attendu, 2)
+    expect(sale({ renovationBudget: '20000', ownFunds: '236000' })).toBeCloseTo(attendu, 2)
+  })
+
+  it('travaux déjà déduits des loyers : pas ajoutés une 2e fois au prix d’acquisition', () => {
+    for (const taxRegime of ['reel_foncier', 'micro_foncier'] as const) {
+      const rows = computeYearlyTableData(makeValues({ ...comptant, renovationBudget: '20000', ownFunds: '236000', monthlyRent: '1000', resaleHoldingMonths: '60', taxRegime }))
+      expect(last(rows).saleTax).toBeCloseTo(44000 * 0.362, 4)
+    }
+  })
+
+  it('SCI IS : frais passés en charges exclus de la valeur comptable', () => {
+    const rows = computeYearlyTableData(
+      makeValues({ ...comptant, taxRegime: 'sci_is', feesAmortizeYear1: true, loanFees: '1000', guaranteeFees: '2000', ownFunds: '219000' }),
+    )
+    // VNC = 200 000 − 10 × 5 600 = 144 000 ; gain 116 000 ; résultat courant 18 000 − 5 600 = 12 400
+    expect(last(rows).saleTax).toBeCloseTo((42500 - 12400) * 0.15 + (128400 - 42500) * 0.25, 4)
+  })
+
+  it('SCI IS : les déficits reportables réduisent le gain de revente', () => {
+    const v = makeValues({ ...comptant, taxRegime: 'sci_is', monthlyRent: '100' })
+    const row = last(computeYearlyTableData(v))
+    // Déficit annuel : 1 200 − 6 048 = −4 848, soit 48 480 sur 10 ans ; VNC 216 000 − 60 480
+    expect(row.deficitRemaining).toBeCloseTo(48480, 4)
+    expect(row.saleTax).toBeCloseTo(42500 * 0.15 + (104480 - 48480 - 42500) * 0.25, 4)
+  })
+
+  it('SCI IS avec flat tax : tableau, TRI et gain net donnent le même montant', () => {
+    const v = makeValues({ ...comptant, ownFunds: '16000', interestRate: '4', monthlyRent: '1400', taxRegime: 'sci_is', sciIsWithdrawFlatTax: true, resalePrice: '300000', resaleHoldingMonths: '240' })
+    const cash = computeYearlyTableData(v).reduce((sum, r) => sum + r.cashDispo, 0)
+    const avec = last(computeIRRByYearData(v, true))
+    const sans = last(computeIRRByYearData({ ...v, sciIsWithdrawFlatTax: false }, true))
+    const flux = (d: typeof avec) => d.details!.annualCashflows.reduce((sum, a) => sum + a.cashflow, 0)
+    expect(flux(avec)).toBeCloseTo(cash, 4)
+    expect(flux(avec) - 16000).toBeCloseTo((flux(sans) - 16000) * (1 - 0.314), 4)
+    expect(avec.irr!).toBeLessThan(sans.irr!)
+  })
+
+  it('cash-flow pendant un différé de 6 mois : mois de différé seuls, sans mensualité pleine', () => {
+    const v = { interestRate: '3,6', insuranceRate: '0,36', monthlyRent: '700', deferralMonths: '6' }
+    const cf = (deferralType: 'total' | 'partial') => calculateResults(makeValues({ ...v, deferralType })).deferralMonthlyCashflowAfterTax
+    expect(cf('total')).toBeCloseTo(700 - 30, 4)
+    expect(cf('partial')).toBeCloseTo(700 - 30 - 300, 4)
+  })
+
+  it("apport supérieur au coût : l'excédent n'est pas investi", () => {
+    const v = { monthlyRent: '700', resalePrice: '120000', resaleHoldingMonths: '120' }
+    expect(computeIRRByYearData(makeValues({ ...v, ownFunds: '150000' }))).toEqual(
+      computeIRRByYearData(makeValues({ ...v, ownFunds: '100000' })),
+    )
+  })
+
+  it('le détail du graphique retombe sur le total des charges, revente comprise', () => {
+    const points = computeYearlyChartData(
+      makeValues({ interestRate: '3', monthlyRent: '900', annualPropertyTax: '1000', annualMaintenance: '500', annualInsurancePNO: '200', otherAnnualExpenses: '100', annualNonRecoverableCharges: '300', annualManagementPercent: '7', chargesRevaluationPercent: '2', annualCFE: '300', annualAccountingFees: '600', resaleFeesPercent: '5', taxRegime: 'lmnp_reel', resalePrice: '150000', resaleHoldingMonths: '96' }),
+    )
+    for (const { charges, chargesBreakdown: b } of points) {
+      const detail =
+        b.propertyTax + b.copro + b.management + b.maintenance + b.insurance + b.other + (b.cfe ?? 0) + (b.accounting ?? 0) +
+        b.loanAndInsurance + b.tax + (b.saleTax ?? 0) + (b.saleFees ?? 0) + (b.ira ?? 0) + (b.loanPayoff ?? 0)
+      expect(detail).toBeCloseTo(-charges, 4)
+    }
+  })
+
+  it('impôt cumulé toujours fini et amortissement déduit ≤ calculé sur la durée', () => {
+    for (const taxRegime of ['lmnp_reel', 'lmnp_reel_2027', 'sci_is', 'bailleur_prive'] as const) {
+      const rows = computeYearlyTableData(makeValues({ ...comptant, taxRegime, furnitureBudget: '8000' }))
+      expect(Number.isFinite(total(rows))).toBe(true)
+      const somme = (k: 'depreciation' | 'depreciationUsed') => rows.reduce((sum, r) => sum + r[k], 0)
+      expect(somme('depreciationUsed')).toBeLessThanOrEqual(somme('depreciation') + 0.01)
+    }
+  })
+
+  // --- Seconde relecture indépendante ---
+
+  it("LMNP 2027 : après 10 ans, le mobilier n'absorbe plus l'amortissement du bâti", () => {
+    const v = makeValues({
+      purchasePrice: '200000', notaryFeesOverride: '16000', ownFunds: '236000', furnitureBudget: '20000', monthlyRent: '250',
+      buildingDepreciationPercent: '2,5', taxRegime: 'lmnp_reel_2027', resalePrice: '350000', resaleHoldingMonths: '192',
+    })
+    const rows = computeYearlyTableData(v)
+    // Loyers 3 000 €/an ; amortissement disponible : bâti 4 320 + mobilier 2 000 pendant 10 ans, puis bâti seul
+    const bati = 10 * 3000 * (4320 / 6320) + 6 * 3000
+    const gain = 350000 - (200000 + 16000 + 30000 - bati)
+    const ir = gain * (1 - 0.06 * 11)
+    const surtaxe = ir > 50000 ? NaN : 0
+    expect(last(rows).saleTax).toBeCloseTo(ir * 0.19 + gain * (1 - 0.0165 * 11) * 0.172 + surtaxe, 2)
+  })
+
+  it('travaux déduits avec un prêt de 12 mois : synthèse sur l’année 2', () => {
+    const r = calculateResults(makeValues({ renovationBudget: '40000', ownFunds: '100000', loanDurationMonths: '12', monthlyRent: '900', taxRegime: 'reel_foncier' }))
+    expect(r.referenceYear).toBe(2)
+    expect(r.annualTax).toBeGreaterThanOrEqual(0)
+  })
+
+  it('un déficit foncier de plus de 10 ans disparaît de la colonne « déficit restant »', () => {
+    const rows = computeYearlyTableData(makeValues({ renovationBudget: '60000', ownFunds: '160000', monthlyRent: '100', annualPropertyTax: '1200', loanDurationMonths: '180', taxRegime: 'reel_foncier' }))
+    // Année 1 : 60 000 de déficit − 10 700 imputés sur le revenu global
+    expect(rows[0].deficitRemaining).toBeCloseTo(49300, 4)
+    expect(rows[10].deficitRemaining).toBeCloseTo(49300, 4)
+    expect(rows[11].deficitRemaining).toBeCloseTo(0, 4)
+  })
+
+  it("bailleur privé : la base affichée ne retire que l'amortissement réellement déduit", () => {
+    const rows = computeYearlyTableData(makeValues({ purchasePrice: '200000', ownFunds: '200000', monthlyRent: '200', taxRegime: 'bailleur_prive' }))
+    expect(rows[0].taxBase).toBeCloseTo(0, 6)
+    expect(rows[0].tax).toBeCloseTo(0, 6)
+  })
+
+  it("SCI IS : une revente à perte réduit l'IS de l'année", () => {
+    const rows = computeYearlyTableData(makeValues({ ...comptant, taxRegime: 'sci_is', resalePrice: '150000' }))
+    // VNC 216 000 − 60 480 = 155 520 ; perte 5 520 ; résultat courant 18 000 − 6 048 = 11 952
+    expect(last(rows).saleTax).toBeCloseTo(-5520 * 0.15, 4)
+  })
+
+  it('durée absurde (« 2035 » ans) : calcul plafonné à 50 ans', () => {
+    const v = makeValues({ resalePrice: '120000', monthlyRent: '700' })
+    expect(computeYearlyTableData({ ...v, resaleHoldingMonths: '24420' })).toHaveLength(50)
+  })
+
+  it('« 1.200,50 » et « 1,200.50 » valent 1 200,50', () => {
+    const loyer = (monthlyRent: string) => calculateResults(makeValues({ monthlyRent })).annualRentEffective
+    expect(loyer('1.200,50')).toBeCloseTo(14406, 6)
+    expect(loyer('1,200.50')).toBeCloseTo(14406, 6)
   })
 })

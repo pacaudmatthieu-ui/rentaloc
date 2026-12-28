@@ -1,5 +1,5 @@
 import type { MarchandDeBiensValues } from './types'
-import { LOT_TYPES } from './types'
+import { EXTRA_CHARGE_VAT_RATES, LOT_TYPES } from './types'
 
 const VALID_TVA_REGIMES = ['exonere', 'marge', 'total']
 
@@ -42,6 +42,11 @@ export function validateMarchandData(data: unknown): data is MarchandDeBiensValu
       if (!c || typeof c !== 'object') return false
       const ec = c as Record<string, unknown>
       if (typeof ec.label !== 'string' || typeof ec.amount !== 'string') return false
+      // vatRate est absent des anciennes sauvegardes (= 20 %)
+      if (
+        ec.vatRate !== undefined &&
+        !(EXTRA_CHARGE_VAT_RATES as readonly unknown[]).includes(ec.vatRate)
+      ) return false
     }
   }
 

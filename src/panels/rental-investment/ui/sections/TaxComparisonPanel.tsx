@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { toNumber } from '../../../../shared/lib/format'
 import type { SimulationFormValues } from '../../model/types'
 import { computeYearlyTableData } from '../../lib/calculations'
 import { MICRO_FONCIER_CAP, MICRO_BIC_CAP } from '../../../../entities/finance/fiscal'
@@ -35,9 +36,9 @@ export function TaxComparisonPanel({
 }: TaxComparisonPanelProps) {
   // Plafonds légaux appréciés sur les recettes brutes annuelles :
   // micro-foncier → loyers hors charges ; micro-BIC → loyers charges comprises
-  const annualRentHC = (Number(values.monthlyRent) || 0) * 12
+  const annualRentHC = toNumber(values.monthlyRent) * 12
   const annualRecettesCC =
-    ((Number(values.monthlyRent) || 0) + (Number(values.monthlyRecoverableCharges) || 0)) * 12
+    (toNumber(values.monthlyRent) + toNumber(values.monthlyRecoverableCharges)) * 12
 
   const regimes = useMemo((): RegimeInfo[] => {
     return [

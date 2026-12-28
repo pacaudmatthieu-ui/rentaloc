@@ -14,7 +14,7 @@ function esc(s: string): string {
 }
 
 const S = {
-  page: 'font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a2620;background:#ffffff;padding:8px 6px;width:190mm;',
+  page: 'font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a2620;background:#ffffff;padding:8px 6px;width:190mm;box-sizing:border-box;',
   header: 'display:flex;align-items:center;gap:12px;border-bottom:3px solid #324344;padding-bottom:12px;margin-bottom:16px;',
   logo: 'width:44px;height:44px;border-radius:12px;background:#324344;color:#ffffff;font-weight:800;font-size:18px;display:flex;align-items:center;justify-content:center;',
   title: 'font-size:20px;font-weight:800;margin:0;color:#3F5354;',
@@ -95,13 +95,12 @@ export function buildRentalReport(
 ): HTMLElement {
   const cf = results.monthlyCashflowAfterTax
   const heroTone = cf >= 0 ? S.heroPos : S.heroNeg
-  const years = Math.round(toNumber(values.loanDurationMonths) / 12)
-  const notaryFees = values.notaryFeesOverride
+  const years = Number((toNumber(values.loanDurationMonths) / 12).toFixed(1)).toLocaleString(locale === 'fr' ? 'fr-FR' : 'en-US')
+  const notaryFees = values.notaryFeesOverride?.trim()
     ? toNumber(values.notaryFeesOverride)
     : toNumber(values.purchasePrice) * (values.reducedNotaryFees ? 0.03 : 0.08)
 
   const rows = tableData
-    .slice(0, 30)
     .map(
       (r) => `
       <tr class="pdf-avoid">
@@ -122,7 +121,7 @@ export function buildRentalReport(
     <div class="pdf-avoid" style="${S.hero}">
       <span style="${S.heroFig}${heroTone}">${esc(currency.format(cf))}</span>
       <span style="${S.heroUnit}"> ${esc(strings.verdictPerMonth)}</span>
-      <div style="${S.heroPhrase}">${esc(strings.reportRentalSubtitle)}</div>
+      <div style="${S.heroPhrase}">${esc(strings.reportRentalSubtitle)}${results.referenceYear > 1 ? ` — ${esc(strings.reportReferenceYear.replace('{year}', String(results.referenceYear)))}` : ''}</div>
     </div>
     ${tiles([
       { label: strings.grossYield, value: percent.format(results.grossYield), tone: 'pos' },
@@ -142,7 +141,7 @@ export function buildRentalReport(
     ${kv(strings.guaranteeFees, currency.format(toNumber(values.guaranteeFees)))}
     ${kv(strings.totalCost, currency.format(results.totalCost))}
     <div style="${S.h2}">${esc(strings.reportAssumptions)}</div>
-    ${kv(strings.monthlyRent, `${currency.format(toNumber(values.monthlyRent))} / ${strings.unitMonths.replace(/s$/, '')}`)}
+    ${kv(strings.monthlyRent, `${currency.format(toNumber(values.monthlyRent))} ${strings.verdictPerMonthShort}`)}
     ${kv(strings.ownFunds, currency.format(toNumber(values.ownFunds)))}
     ${kv(strings.loanDurationYears, `${years} ${strings.unitYears}`)}
     ${kv(strings.interestRate, `${esc(values.interestRate)} %`)}
@@ -219,6 +218,8 @@ export async function exportReport(element: HTMLElement, filename: string): Prom
   host.style.position = 'fixed'
   host.style.left = '-10000px'
   host.style.top = '0'
+  // Le PDF est rendu hors de .rentaloc-app : il ne reçoit pas le box-sizing de l'application
+  for (const el of element.querySelectorAll<HTMLElement>('*')) el.style.boxSizing = 'border-box'
   host.appendChild(element)
   document.body.appendChild(host)
   try {

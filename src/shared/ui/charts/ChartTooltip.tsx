@@ -23,6 +23,10 @@ export type ChartTooltipStrings = {
   saleFees?: string
   /** Label pour l’indemnité de remboursement anticipé */
   ira?: string
+  year?: string
+  cfe?: string
+  accounting?: string
+  loanPayoff?: string
 }
 
 interface ChartTooltipContentProps {
@@ -49,7 +53,7 @@ export function ChartTooltipContent({
 
   return (
     <div className="chart-tooltip">
-      <div className="chart-tooltip-title">Year {String(label)}</div>
+      <div className="chart-tooltip-title">{tooltipStrings.year ?? 'Année'} {String(label)}</div>
       <div className="chart-tooltip-row">
         <span>{tooltipStrings.revenue}</span>
         <span>{currencyFormatter.format(point.revenue)}</span>
@@ -100,19 +104,19 @@ export function ChartTooltipContent({
             <span>{tooltipStrings.loan}</span>
             <span>{currencyFormatter.format(b.loanAndInsurance)}</span>
           </div>
-          {b.depreciation > 0 && (
-            <div className="chart-tooltip-row chart-tooltip-depreciation">
-              <span>{tooltipStrings.depreciation}</span>
-              <span>{currencyFormatter.format(b.depreciation)}</span>
+          {b.cfe != null && b.cfe > 0 && (
+            <div className="chart-tooltip-row">
+              <span>{tooltipStrings.cfe ?? 'CFE'}</span>
+              <span>{currencyFormatter.format(b.cfe)}</span>
             </div>
           )}
-          {b.carryforwardUsed > 0 && (
-            <div className="chart-tooltip-row chart-tooltip-carryforward">
-              <span>{tooltipStrings.carryforward}</span>
-              <span>{currencyFormatter.format(b.carryforwardUsed)}</span>
+          {b.accounting != null && b.accounting > 0 && (
+            <div className="chart-tooltip-row">
+              <span>{tooltipStrings.accounting ?? 'Comptabilité'}</span>
+              <span>{currencyFormatter.format(b.accounting)}</span>
             </div>
           )}
-          {b.tax > 0 && (
+          {b.tax !== 0 && (
             <div className="chart-tooltip-row">
               <span>{tooltipStrings.tax}</span>
               <span>{currencyFormatter.format(b.tax)}</span>
@@ -130,7 +134,7 @@ export function ChartTooltipContent({
               <span>{currencyFormatter.format(b.flatTax)}</span>
             </div>
           )}
-          {b.saleTax != null && b.saleTax > 0 && (b.flatTax == null || b.flatTax === 0) && (
+          {b.saleTax != null && b.saleTax !== 0 && (b.flatTax == null || b.flatTax === 0) && (
             <div className="chart-tooltip-row">
               <span>{tooltipStrings.saleTax ?? 'Impôt revente'}</span>
               <span>{currencyFormatter.format(b.saleTax)}</span>
@@ -148,12 +152,30 @@ export function ChartTooltipContent({
               <span>{currencyFormatter.format(b.ira)}</span>
             </div>
           )}
+          {b.loanPayoff != null && b.loanPayoff > 0 && (
+            <div className="chart-tooltip-row">
+              <span>{tooltipStrings.loanPayoff ?? 'Solde du crédit'}</span>
+              <span>{currencyFormatter.format(b.loanPayoff)}</span>
+            </div>
+          )}
         </div>
       </div>
       <div className="chart-tooltip-row">
         <span>{tooltipStrings.cashflow}</span>
         <span>{currencyFormatter.format(point.cashflow)}</span>
       </div>
+          {b.depreciation > 0 && (
+            <div className="chart-tooltip-row chart-tooltip-depreciation">
+              <span>{tooltipStrings.depreciation}</span>
+              <span>{currencyFormatter.format(b.depreciation)}</span>
+            </div>
+          )}
+          {b.carryforwardUsed > 0 && (
+            <div className="chart-tooltip-row chart-tooltip-carryforward">
+              <span>{tooltipStrings.carryforward}</span>
+              <span>{currencyFormatter.format(b.carryforwardUsed)}</span>
+            </div>
+          )}
     </div>
   )
 }

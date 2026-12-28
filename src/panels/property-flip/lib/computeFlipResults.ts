@@ -1,6 +1,7 @@
 import { toNumber } from '../../../shared/lib/format'
 import { computeIS, FLAT_TAX_RATE, IS_REDUCED_THRESHOLD, IS_REDUCED_RATE, IS_STANDARD_RATE } from '../../../entities/finance/fiscal'
-import type { MarchandDeBiensValues } from '../model/types'
+import type { LotItem, MarchandDeBiensValues } from '../model/types'
+import { EXTRA_CHARGE_DEFAULT_VAT_RATE } from '../model/types'
 
 /** Frais de notaire réduits marchand de biens (engagement de revendre, art. 1115 CGI) */
 export const MB_NOTARY_RATE = 0.03
@@ -18,6 +19,7 @@ export type FlipResults = {
   travauxHT: number
   tvaTravaux: number
   autresChargesHT: number
+  tvaAutresCharges: number
   /** TVA sur travaux + autres charges (hors agence, comptée à part) */
   tvaCharges: number
   totalChargesHT: number
@@ -83,6 +85,11 @@ export type FlipResults = {
   durationMonths: number
 }
 
+const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max)
+
+/** Champ « vide = automatique » : absent des anciennes sauvegardes, il vaut vide, pas 0 */
+const isFilled = (v: string | undefined) => (v ?? '').trim() !== ''
+
 /**
  * Moteur de calcul UNIQUE du bilan marchand de biens.
  * Utilisé par le panneau MDB, la comparaison et le store — les mêmes hypothèses
@@ -97,7 +104,7 @@ export function computeFlipResults(values: MarchandDeBiensValues): FlipResults {
   const purchasePrice = toNumber(values.purchasePrice)
   const agencyFees = toNumber(values.agencyFees)
   const autoNotaryFees = purchasePrice * MB_NOTARY_RATE
-  const isNotaryManual = values.notaryFeesOverride !== ''
+  const isNotaryManual = isFilled(values.notaryFeesOverride)
   const effectiveNotaryFees = isNotaryManual
     ? toNumber(values.notaryFeesOverride)
     : autoNotaryFees
@@ -112,18 +119,21 @@ export function computeFlipResults(values: MarchandDeBiensValues): FlipResults {
     ? t55 * 0.055 + t10 * 0.1 + t20 * 0.2
     : travauxGlobal * VAT_TRAVAUX_DEFAULT_RATE
 
-  const extraChargesTotal = (values.extraCharges ?? []).reduce(
-    (s, c) => s + toNumber(c.amount),
+  const extraCharges = values.extraCharges ?? []
+  const extraChargesTotal = extraCharges.reduce((s, c) => s + toNumber(c.amount), 0)
+  const tvaExtraCharges = extraCharges.reduce(
+    (s, c) =>
+      s + toNumber(c.amount) * (toNumber(c.vatRate ?? EXTRA_CHARGE_DEFAULT_VAT_RATE) / 100),
     0,
   )
-  const autresChargesHT =
+  const honorairesHT =
     toNumber(values.huissierFees) +
     toNumber(values.geometreFees) +
     toNumber(values.architecteFees) +
-    toNumber(values.fraisDivers) +
-    extraChargesTotal
+    toNumber(values.fraisDivers)
+  const autresChargesHT = honorairesHT + extraChargesTotal
 
-  const tvaAutresCharges = autresChargesHT * VAT_STANDARD_RATE
+  const tvaAutresCharges = honorairesHT * VAT_STANDARD_RATE + tvaExtraCharges
   // Frais d'agence saisis TTC
   const tvaAgence = agencyFees * (VAT_STANDARD_RATE / (1 + VAT_STANDARD_RATE))
 
@@ -134,7 +144,9 @@ export function computeFlipResults(values: MarchandDeBiensValues): FlipResults {
   const amountOfOperation =
     purchasePrice + effectiveNotaryFees + agencyFees + totalChargesTTC
 
-  const apportAmount = amountOfOperation * (toNumber(values.apportPercent) / 100)
+  // Au-delà de 100 % le crédit deviendrait négatif et rapporterait des intérêts
+  const apportPercent = clamp(toNumber(values.apportPercent), 0, 100)
+  const apportAmount = amountOfOperation * (apportPercent / 100)
   const financementAmount = amountOfOperation - apportAmount
   const ratePerYear = toNumber(values.ratePerYear) / 100
   const durationMonths = Math.max(toNumber(values.durationMonths), 1)
@@ -144,33 +156,33 @@ export function computeFlipResults(values: MarchandDeBiensValues): FlipResults {
 
   // Lots par régime de TVA
   const lots = values.apartments ?? []
+  const regimeOf = (lot: LotItem) => lot.tvaRegime ?? 'marge'
   const sumBy = (regime: 'exonere' | 'marge' | 'total') =>
     lots
-      .filter((a) => a.tvaRegime === regime)
+      .filter((a) => regimeOf(a) === regime)
       .reduce((s, a) => s + toNumber(a.resalePrice), 0)
   const totalExonere = sumBy('exonere')
   const totalMarge = sumBy('marge')
   const totalTvaTotal = sumBy('total')
   const totalRevente = totalExonere + totalMarge + totalTvaTotal
-  const nbExonere = lots.filter((a) => a.tvaRegime === 'exonere').length
-  const nbMarge = lots.filter((a) => a.tvaRegime === 'marge').length
-  const nbTotal = lots.filter((a) => a.tvaRegime === 'total').length
+  const nbExonere = lots.filter((a) => regimeOf(a) === 'exonere').length
+  const nbMarge = lots.filter((a) => regimeOf(a) === 'marge').length
+  const nbTotal = lots.filter((a) => regimeOf(a) === 'total').length
   const hasLotsMarge = nbMarge > 0
 
   // Répartition du coût : proportion manuelle ou prorata des prix de vente
   const autoTerrainProportion = totalRevente > 0 ? (totalMarge / totalRevente) * 100 : 0
-  const isTerrainProportionManual = values.terrainProportion !== ''
+  const isTerrainProportionManual = hasLotsMarge && isFilled(values.terrainProportion)
   const effectiveTerrainProportion = isTerrainProportionManual
-    ? toNumber(values.terrainProportion)
+    ? clamp(toNumber(values.terrainProportion), 0, 100)
     : autoTerrainProportion
 
-  const ratioTotal = totalRevente > 0 ? totalTvaTotal / totalRevente : 0
-  // Garde-fou : la part allouée aux lots marge ne peut pas dépasser ce qui reste
-  // après les lots en TVA totale (sinon coût alloué exonéré négatif)
-  const ratioMarge = Math.min(
-    Math.max(0, effectiveTerrainProportion / 100),
-    Math.max(0, 1 - ratioTotal),
-  )
+  // La part des lots marge est respectée telle quelle ; le reste se partage
+  // entre lots en TVA totale et lots exonérés au prorata de leurs ventes
+  const ratioMarge = effectiveTerrainProportion / 100
+  const ventesHorsMarge = totalTvaTotal + totalExonere
+  const ratioTotal =
+    ventesHorsMarge > 0 ? (1 - ratioMarge) * (totalTvaTotal / ventesHorsMarge) : 0
   const ratioExonere = Math.max(0, 1 - ratioMarge - ratioTotal)
 
   // Vision économique (affichage) : coût de revient complet réparti par bloc
@@ -229,6 +241,7 @@ export function computeFlipResults(values: MarchandDeBiensValues): FlipResults {
     travauxHT,
     tvaTravaux,
     autresChargesHT,
+    tvaAutresCharges,
     tvaCharges,
     totalChargesHT,
     totalChargesTTC,

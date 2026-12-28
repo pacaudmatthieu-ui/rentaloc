@@ -1,19 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Locale } from '../../../shared/types'
-import { FormField, FormFieldReadOnly, SortableSectionList, VerdictBar, HelpTip } from '../../../shared/ui'
+import { FormField, FormFieldReadOnly, SortableSectionList, VerdictBar, HelpTip, isInvalidNumericInput } from '../../../shared/ui'
 import { usePanelLayout } from '../../../shared/hooks/usePanelLayout'
 import { ExportImportPanel } from '../../../features/export-json'
 import { EmailCaptureCard } from '../../../features/lead-capture/EmailCaptureCard'
 import { buildFlipReport } from '../../../features/export-pdf/report'
-import type { LotItem, LotType, TvaRegime, MarchandDeBiensValues } from '../model/types'
-import { MB_INITIAL, LOT_TYPES } from '../model/types'
+import type { ExtraChargeItem, LotItem, LotType, TvaRegime, MarchandDeBiensValues } from '../model/types'
+import {
+  EXTRA_CHARGE_DEFAULT_VAT_RATE,
+  EXTRA_CHARGE_VAT_RATES,
+  LOT_TYPES,
+  MB_INITIAL,
+  withMarchandDefaults,
+} from '../model/types'
 import { computeFlipResults } from '../lib/computeFlipResults'
 import { validateMarchandData } from '../model/validation'
 import { savePropertyFlippingSimulation, loadCurrentSimulationComparisonId } from '../../../shared/utils/storage'
+import { toNumber } from '../../../shared/lib/format'
 import { useComparisonStore } from '../../../shared/stores/useComparisonStore'
 import { MargeVatTable } from './sections/MargeVatTable'
 import { MbOperationResultTable, MbFiscalResultTable } from './sections/MbFiscalResultTable'
 import { SavedSimulationsPanel } from '../../../shared/ui/SavedSimulationsPanel'
+import './FlipPanelPage.css'
 
 /** Structure par défaut : Ligne 1: Acquisition | Appartements | Financement | Ligne 2: Revente | Ligne 3: Fiscalité | Ligne 4: Résultat */
 const FLIP_DEFAULT_ORDER = [
@@ -26,6 +34,24 @@ const FLIP_DEFAULT_ORDER = [
   'fiscal-result',
 ]
 const FLIP_GRID_LAYOUT = [3, 1, 1, 1, 1] as const
+
+/** Pourcentage hors de 0–100 : le moteur le borne, l'utilisateur doit le savoir */
+function PercentRangeError({ value, strings }: { value: string; strings: Record<string, string> }) {
+  const n = toNumber(value)
+  if (n >= 0 && n <= 100) return null
+  return (
+    <span className="field-error" role="alert">
+      {strings.mbPercentOutOfRange.replace('{value}', n > 100 ? '100' : '0')}
+    </span>
+  )
+}
+
+const patchExtraCharge =
+  (id: string, patch: Partial<ExtraChargeItem>) =>
+  (prev: MarchandDeBiensValues): MarchandDeBiensValues => ({
+    ...prev,
+    extraCharges: prev.extraCharges.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+  })
 
 interface FlipPanelPageProps {
   locale: Locale
@@ -40,6 +66,7 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
   const addToComparison = useComparisonStore((s) => s.addToComparison)
   const updateSimulationData = useComparisonStore((s) => s.updateSimulationData)
   const isInComparisonCheck = useComparisonStore((s) => s.isInComparison)
+  const detachCurrentSimulation = useComparisonStore((s) => s.detachCurrentSimulation)
   const [comparisonButtonState, setComparisonButtonState] = useState<'idle' | 'success' | 'error'>('idle')
   const [comparisonError, setComparisonError] = useState<string | null>(null)
 
@@ -52,7 +79,7 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
   const [values, setValues] = useState<MarchandDeBiensValues>(() => {
     try {
       if (initialValues && typeof initialValues === 'object') {
-        return { ...MB_INITIAL, ...initialValues }
+        return withMarchandDefaults(initialValues)
       }
       return MB_INITIAL
     } catch {
@@ -64,7 +91,7 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
   // Update values when initialValues prop changes (when switching back to this simulation type)
   useEffect(() => {
     if (initialValues && typeof initialValues === 'object') {
-      setValues(initialValues)
+      setValues(withMarchandDefaults(initialValues))
     }
   }, [initialValues])
 
@@ -208,13 +235,13 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
       {
         id: 'acquisition',
         title: strings.mbAcquisition,
-        description: strings.mbAcquisitionDescription,
+        description: strings.mbAcquisitionSummary,
         content: (
           <div className="form-card-body">
             <FormField label={strings.purchasePrice} value={values.purchasePrice} onChange={handleChange('purchasePrice')} unit={strings.unitEuro} help={strings.helpMbPurchasePrice} invalidMessage={strings.invalidNumber} />
             <div className="form-field-with-hint">
               <FormField
-                label={strings.mbNotaryFees}
+                label={strings.mbNotaryFeesLabel}
                 value={values.notaryFeesOverride}
                 onChange={handleChange('notaryFeesOverride')}
                 unit={strings.unitEuro}
@@ -223,8 +250,10 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
               />
               <span className="form-field-hint">
                 {isNotaryManual
-                  ? strings.mbNotaryFeesHint
-                  : `${strings.mbTerrainProportionAuto}: ${currencyFormatter.format(autoNotaryFees)}`}
+                  ? strings.mbNotaryFeesManualHint
+                      .replace('{amount}', currencyFormatter.format(flip.effectiveNotaryFees))
+                      .replace('{auto}', currencyFormatter.format(autoNotaryFees))
+                  : strings.mbNotaryFeesAutoHint.replace('{auto}', currencyFormatter.format(autoNotaryFees))}
               </span>
             </div>
             <FormField label={strings.agencyFees} value={values.agencyFees} onChange={handleChange('agencyFees')} unit={strings.unitEuro} help={strings.helpMbAgency} invalidMessage={strings.invalidNumber} />
@@ -238,9 +267,10 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
                   help={strings.helpMbTerrainProportion}
                   invalidMessage={strings.invalidNumber}
                 />
+                <PercentRangeError value={values.terrainProportion} strings={strings} />
                 <span className="form-field-hint">
                   {isTerrainProportionManual
-                    ? `${strings.mbTerrainProportionHint}`
+                    ? strings.mbTerrainProportionManualHint.replace('{auto}', autoTerrainProportion.toFixed(1))
                     : `${strings.mbTerrainProportionAuto}: ${autoTerrainProportion.toFixed(1)}%`}
                 </span>
               </div>
@@ -272,8 +302,8 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
                     <span></span>
                   </div>
                   {values.apartments.map((lot) => {
-                    const sup = Number(lot.superficie) || 0
-                    const price = Number(lot.resalePrice) || 0
+                    const sup = toNumber(lot.superficie)
+                    const price = toNumber(lot.resalePrice)
                     const ppm = sup > 0 ? price / sup : 0
                     return (
                       <div key={lot.id} className="mb-lot-row">
@@ -302,6 +332,7 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
                             type="text"
                             inputMode="decimal"
                             aria-label={strings.mbApartmentSuperficie}
+                            aria-invalid={isInvalidNumericInput(lot.superficie) || undefined}
                             value={lot.superficie}
                             onChange={(e) => updateLot(lot.id, 'superficie', e.target.value)}
                           />
@@ -313,6 +344,7 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
                           className="mb-lot-price"
                           aria-label={strings.mbResalePrice}
                           placeholder="0"
+                          aria-invalid={isInvalidNumericInput(lot.resalePrice) || undefined}
                           value={lot.resalePrice}
                           onChange={(e) => updateLot(lot.id, 'resalePrice', e.target.value)}
                         />
@@ -326,6 +358,9 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
                         >
                           ✕
                         </button>
+                        {(isInvalidNumericInput(lot.superficie) || isInvalidNumericInput(lot.resalePrice)) && (
+                          <span className="field-error" role="alert">{strings.invalidNumber}</span>
+                        )}
                       </div>
                     )
                   })}
@@ -391,7 +426,7 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
                     onClick={() => setValues((prev) => ({
                       ...prev,
                       travauxDetailOpen: false,
-                      travauxHT: String((Number(prev.travaux55) || 0) + (Number(prev.travaux10) || 0) + (Number(prev.travaux20) || 0)),
+                      travauxHT: String(toNumber(prev.travaux55) + toNumber(prev.travaux10) + toNumber(prev.travaux20)),
                     }))}
                   >
                     ✕
@@ -410,30 +445,37 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
                   className="mb-extra-charge-label"
                   placeholder={strings.mbExtraChargeLabelPlaceholder}
                   value={charge.label}
-                  onChange={(e) =>
-                    setValues((prev) => ({
-                      ...prev,
-                      extraCharges: prev.extraCharges.map((c) =>
-                        c.id === charge.id ? { ...c, label: e.target.value } : c,
-                      ),
-                    }))
-                  }
+                  onChange={(e) => setValues(patchExtraCharge(charge.id, { label: e.target.value }))}
                 />
                 <input
                   type="text"
                   inputMode="decimal"
                   className="mb-extra-charge-amount"
                   placeholder={strings.mbExtraChargeAmountPlaceholder}
+                  aria-label={strings.mbExtraChargeAmountPlaceholder}
+                  aria-invalid={isInvalidNumericInput(charge.amount) || undefined}
                   value={charge.amount}
-                  onChange={(e) =>
-                    setValues((prev) => ({
-                      ...prev,
-                      extraCharges: prev.extraCharges.map((c) =>
-                        c.id === charge.id ? { ...c, amount: e.target.value } : c,
-                      ),
-                    }))
-                  }
+                  onChange={(e) => setValues(patchExtraCharge(charge.id, { amount: e.target.value }))}
                 />
+                <select
+                  className="mb-extra-charge-vat"
+                  aria-label={strings.mbExtraChargeVatRate}
+                  value={charge.vatRate ?? EXTRA_CHARGE_DEFAULT_VAT_RATE}
+                  onChange={(e) =>
+                    setValues(patchExtraCharge(charge.id, { vatRate: e.target.value as ExtraChargeItem['vatRate'] }))
+                  }
+                >
+                  {EXTRA_CHARGE_VAT_RATES.map((rate) => (
+                    <option key={rate} value={rate}>
+                      {rate === '0'
+                        ? strings.mbExtraChargeNoVat
+                        : strings.mbExtraChargeVatOption.replace(
+                            '{rate}',
+                            locale === 'fr' ? rate.replace('.', ',') : rate,
+                          )}
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   className="mb-remove-btn"
@@ -446,8 +488,14 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
                 >
                   ✕
                 </button>
+                {isInvalidNumericInput(charge.amount) && (
+                  <span className="field-error" role="alert">{strings.invalidNumber}</span>
+                )}
               </div>
             ))}
+            {(values.extraCharges ?? []).length > 0 && (
+              <span className="form-field-hint">{strings.mbExtraChargeVatHint}</span>
+            )}
             <button
               type="button"
               className="mb-add-charge-btn"
@@ -460,6 +508,7 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
                       id: `charge-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                       label: '',
                       amount: '',
+                      vatRate: EXTRA_CHARGE_DEFAULT_VAT_RATE,
                     },
                   ],
                 }))
@@ -480,7 +529,10 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
         content: (
           <div className="form-card-body">
             <FormFieldReadOnly label={strings.mbOperationAmount} value={currencyFormatter.format(amountOfOperation)} />
-            <FormField label={strings.mbApportPercent} value={values.apportPercent} onChange={handleChange('apportPercent')} unit={strings.unitPercent} help={strings.helpMbApport} invalidMessage={strings.invalidNumber} />
+            <div className="form-field-with-hint">
+              <FormField label={strings.mbApportPercent} value={values.apportPercent} onChange={handleChange('apportPercent')} unit={strings.unitPercent} help={strings.helpMbApport} invalidMessage={strings.invalidNumber} />
+              <PercentRangeError value={values.apportPercent} strings={strings} />
+            </div>
             <FormFieldReadOnly label={strings.mbApportAmount} value={currencyFormatter.format(apportAmount)} />
             <FormFieldReadOnly label={strings.mbFinancementAmount} value={currencyFormatter.format(financementAmount)} />
             <FormField label={strings.mbRatePerYear} value={values.ratePerYear} onChange={handleChange('ratePerYear')} unit={strings.unitPercent} help={strings.helpMbRate} invalidMessage={strings.invalidNumber} />
@@ -555,8 +607,9 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
         type="property-flipping"
         currentData={values}
         onLoad={(data) => {
-          const loaded = data as MarchandDeBiensValues
-          setValues({ ...MB_INITIAL, ...loaded })
+          // Autre projet : ne pas écraser la simulation ouverte depuis la comparaison
+          detachCurrentSimulation()
+          setValues(withMarchandDefaults(data as MarchandDeBiensValues))
         }}
         strings={strings}
       />
@@ -565,16 +618,20 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
         data={values}
         pdfContentRef={pdfRef}
         onImport={(data) => {
-          const imported = data as MarchandDeBiensValues
-          const apartments = imported.apartments.map((a, i) => ({
-            ...a,
-            id: a.id || `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
-          }))
-          setValues({ ...imported, apartments })
+          detachCurrentSimulation()
+          setValues(withMarchandDefaults(data as MarchandDeBiensValues))
         }}
         validateData={validateMarchandData}
         strings={strings}
-        pdfReportBuilder={() => buildFlipReport(flip, strings, locale, currencyFormatter)}
+        pdfReportBuilder={() =>
+          // Le rapport affiche les frais retenus : pas de « 3 % » si un montant a été saisi
+          buildFlipReport(
+            flip,
+            isNotaryManual ? { ...strings, mbNotaryFees: strings.mbNotaryFeesLabel } : strings,
+            locale,
+            currencyFormatter,
+          )
+        }
         shareType="flip"
         extraButton={
           <button

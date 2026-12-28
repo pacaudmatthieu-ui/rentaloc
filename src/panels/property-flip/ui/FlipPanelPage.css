@@ -1,0 +1,53 @@
+/* Lignes de charges : libellé seul, puis montant + taux de TVA + suppression */
+.mb-extra-charge-row {
+  flex-wrap: wrap;
+}
+
+.mb-extra-charge-row .mb-extra-charge-label {
+  flex: 1 0 100%;
+}
+
+.mb-extra-charge-row .mb-extra-charge-amount {
+  flex: 1 1 5.5rem;
+}
+
+.mb-extra-charge-vat {
+  flex: 0 0 6.6rem;
+  min-width: 0;
+  border-radius: 0.5rem;
+  border: 1px solid #DCD2B8;
+  background: rgba(255, 255, 255, 0.97);
+  padding: 0.4rem 0.35rem;
+  color: #403F3D;
+  font-size: 0.85rem;
+}
+
+.mb-extra-charge-vat:focus {
+  outline: none;
+  border-color: #3F5354;
+}
+
+.mb-extra-charge-row .field-error {
+  flex: 1 0 100%;
+}
+
+.mb-lot-row .field-error {
+  grid-column: 1 / -1;
+}
+
+.mb-lot-row input[aria-invalid='true'],
+.mb-extra-charge-row input[aria-invalid='true'] {
+  border-color: var(--negative);
+}
+
+/* Sur téléphone, le tableau de TVA dépassait de sa carte */
+@media (max-width: 640px) {
+  .mb-taxation-table .mb-vat-table {
+    font-size: 0.75rem;
+  }
+
+  .mb-taxation-table .mb-vat-table th,
+  .mb-taxation-table .mb-vat-table td {
+    padding: 0.45rem 0.3rem;
+  }
+}

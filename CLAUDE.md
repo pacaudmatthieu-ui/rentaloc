@@ -58,7 +58,7 @@ opt-in RGPD, PDF, pack réalisme, charges sans pré-remplissage, estimateur trav
   TRI, le graphique annuel et le tableau. Tous les régimes : micro-foncier,
   réel foncier/SCI IR, LMNP micro-BIC, LMNP réel (art. 39C), SCI IS, bailleur privé.
 - `src/entities/finance/fiscal.ts` — constantes/fonctions fiscales 2026 :
-  PFU 31,4 % (dividendes, depuis 01/01/2026), PS immo 17,2 %, IS 15/25 %
+  PFU 31,4 % (dividendes, depuis 01/01/2026), PS 18,6 % en meublé (LMNP) et 17,2 % en nu et sur les plus-values, IS 15/25 %
   (seuil 42 500 €), déficit foncier 10 700 € (art. 156), réintégration
   amortissements LMNP (LF 2025, art. 150 VB III), surtaxe PV (art. 1609 nonies G),
   frais de cession déductibles (art. 150 VA), IRA = min(6 mois d'intérêts,
@@ -68,8 +68,21 @@ opt-in RGPD, PDF, pack réalisme, charges sans pré-remplissage, estimateur trav
   hors terrain, 10 000 €/an/foyer), aucun report des amortissements non déduits
   (plus de réserve 39 C), mobilier hors plafond, PV : réintégration des seuls
   amortissements déduits. Constantes dans `lib/constants.ts`.
-- Taux d'amortissement du bâti en LMNP réel : champ `buildingDepreciationPercent`
-  (vide = 3,5 %, hypothèse à valider par un comptable) ; SCI IS reste à 2,5 %.
+- Règles vérifiées par l'audit du 28/12/2026 (ne pas revenir dessus sans source) :
+  - Prélèvements sociaux : champ vide, 17,2 ou 18,6 = suit le régime ; autre valeur respectée.
+  - Réel foncier / SCI IR : budget travaux déduit l'année 1 (entretien, amélioration) ;
+    la synthèse porte alors sur l'année 2.
+  - LMNP réel et SCI IS : intérêts COURUS (différé total compris) ; terrain (20 %) retiré
+    du prix seulement, travaux amortis à 100 %.
+  - Plus-value en nom propre : frais réels ou 7,5 %, travaux réels ou 15 % (plus de 5 ans) ;
+    seul l'amortissement du prix d'achat est réintégré, suivi par composant.
+  - SCI IS : la vente entre dans le résultat de l'exercice (VNC sans les frais déjà
+    passés en charges, IRA déduite, déficits imputés) ; flat tax comptée dans le TRI.
+  - Bailleur privé : 8 000 € plafonnent la DÉDUCTION ; amortissement avant les déficits.
+  - Marchand de biens : TVA choisie sur chaque charge libre, apport limité à 100 %.
+- Le PDF est rendu hors de `.rentaloc-app` : il ne reçoit aucun style de l'application.
+- Taux d'amortissement du bâti en LMNP réel et SCI IS : champ `buildingDepreciationPercent`
+  (vide = 3,5 %, hypothèse à valider par un comptable).
   Amortissement linéaire arrêté à 100 % (bâti et mobilier). Dans le tableau :
   `depreciation` = calculé, `depreciationUsed` = déduit, `depreciationLost` = perdu.
 - `src/panels/property-flip/lib/computeFlipResults.ts` — moteur MDB unifié
@@ -93,7 +106,7 @@ opt-in RGPD, PDF, pack réalisme, charges sans pré-remplissage, estimateur trav
 - `api/subscribe.ts` — capture email → Systeme.io (protection élèves, voir plus haut).
 - `api/keepalive.ts` + `vercel.json` — cron quotidien 6h UTC qui ping Supabase
   (évite la mise en pause du projet gratuit après 7 jours → « load failed »).
-- Tests : `npx vitest run` — 57 tests (3 fichiers). Dans
+- Tests : `npx vitest run` — 121 tests (5 fichiers). Dans
   `calculations.test.ts`, `makeValues()` neutralise explicitement tous les
   champs (y compris les champs Réalisme à '0') : la modifier avec précaution.
 

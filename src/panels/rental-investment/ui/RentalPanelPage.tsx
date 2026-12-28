@@ -21,8 +21,11 @@ import {
   computeLoanChartsData,
   computeYearlyChartData,
   computeYearlyTableData,
+  hasResaleProject,
+  resolveSocialChargesRate,
 } from '../lib/calculations'
-import { LMNP_DEFAULT_BUILDING_RATE_PERCENT } from '../lib/constants'
+import { MICRO_BIC_CAP, MICRO_FONCIER_CAP } from '../../../entities/finance/fiscal'
+import { DEFAULT_BUILDING_RATE_PERCENT, DEFAULT_LOAN_MONTHS, MAX_DURATION_MONTHS } from '../lib/constants'
 
 /** Structure par défaut : Ligne 1: Acquisition | Résultat | Ligne 2: Financement | Revenus | Charge | Ligne 3: Fiscalité | Projet revente | Ligne 4: Cash flow | Ligne 5: Détail | Ligne 6: Évolution crédit */
 const RENTAL_DEFAULT_ORDER = [
@@ -70,6 +73,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
   const addToComparison = useComparisonStore((s) => s.addToComparison)
   const updateSimulationData = useComparisonStore((s) => s.updateSimulationData)
   const isInComparisonCheck = useComparisonStore((s) => s.isInComparison)
+  const detachCurrentSimulation = useComparisonStore((s) => s.detachCurrentSimulation)
   const [comparisonButtonState, setComparisonButtonState] = useState<'idle' | 'success' | 'error'>('idle')
   const [comparisonError, setComparisonError] = useState<string | null>(null)
 
@@ -178,6 +182,13 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
     [locale],
   )
 
+  // Charger un autre projet le détache de la simulation ouverte depuis la
+  // comparaison, sinon il l'écraserait
+  const replaceSimulation = (next: SimulationFormValues) => {
+    detachCurrentSimulation()
+    setValues(next)
+  }
+
   const handleChange =
     (field: keyof SimulationFormValues) =>
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -220,6 +231,34 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
   }
 
   const inv = strings.invalidNumber
+
+  // Les anciennes simulations contiennent 17,2 % pour tous les régimes : ce taux suit désormais le régime
+  const isAutoSocialCharges = ['', '17.2', '17,2'].includes((values.socialChargesRate ?? '').trim())
+  const notaryLabel = values.notaryFeesOverride
+    ? strings.notaryFeesManual
+    : values.reducedNotaryFees
+      ? strings.notaryFeesReduced
+      : strings.notaryFees
+
+  const resultsNotes = (
+    <>
+      {results.referenceYear > 1 && (
+        <p className="results-deferral-note">
+          {(results.deferralMonthlyCashflowAfterTax != null ? strings.resultsDeferralNote : strings.resultsWorksNote)
+            .replace('{months}', values.deferralMonths || '0')
+            .replace('{year}', String(results.referenceYear))}
+        </p>
+      )}
+      {(results.microFoncierCapExceeded || results.microBicCapExceeded) && (
+        <p className="results-deferral-note">
+          {strings.microCapExceeded.replace(
+            '{cap}',
+            currencyFormatter.format(results.microFoncierCapExceeded ? MICRO_FONCIER_CAP : MICRO_BIC_CAP),
+          )}
+        </p>
+      )}
+    </>
+  )
 
   const pdfReportBuilder = () =>
     buildRentalReport(values, results, tableData, strings, locale, currencyFormatter, percentFormatter)
@@ -264,9 +303,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
     ]
     // Gain net à la revente : affiché seulement si le projet de revente est
     // renseigné ; sinon un « — » qui invite à le remplir (bulle + survol)
-    const hasResaleProject =
-      toNumber(values.resalePrice ?? '0') > 0 && toNumber(values.resaleHoldingMonths ?? '0') > 0
-    if (hasResaleProject && saleGain) {
+    if (hasResaleProject(values) && saleGain) {
       kpis.push({
         label: `${strings.verdictSaleGainLabel} (${saleGain.years} ${strings.taxComparisonYears})`,
         value: `${saleGain.gain >= 0 ? '+\u00a0' : '\u2212\u00a0'}${currencyFormatter.format(Math.abs(saleGain.gain))}`,
@@ -288,7 +325,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
       phrase,
       kpis,
     }
-  }, [results, irrByYearData, saleGain, values.resalePrice, values.resaleHoldingMonths, currencyFormatter, percentFormatter, strings])
+  }, [results, irrByYearData, saleGain, values, currencyFormatter, percentFormatter, strings])
 
   // ----- Tableau annuel (colonnes essentielles / complètes) -----
   const compactTable = (
@@ -331,16 +368,14 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
             <FormField label={strings.purchasePrice} value={values.purchasePrice} onChange={handleChange('purchasePrice')} unit={strings.unitEuro} help={strings.helpPurchasePrice} invalidMessage={inv} />
             <div className="form-field-with-hint">
               <FormField
-                label={strings.notaryFees}
+                label={notaryLabel}
                 value={values.notaryFeesOverride ?? ''}
                 onChange={(e) => setValues((prev) => ({ ...prev, notaryFeesOverride: e.target.value }))}
                 unit={strings.unitEuro}
                 invalidMessage={inv}
               />
               <span className="form-field-hint">
-                {values.notaryFeesOverride
-                  ? strings.mbNotaryFeesHint
-                  : `auto : ${currencyFormatter.format(toNumber(values.purchasePrice) * (values.reducedNotaryFees ? 0.03 : 0.08))}`}
+                {`auto : ${currencyFormatter.format(toNumber(values.purchasePrice) * (values.reducedNotaryFees ? 0.03 : 0.08))}`}
               </span>
             </div>
             <label className="form-field form-field-checkbox">
@@ -390,13 +425,17 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
             <FormField label={strings.interestRate} value={values.interestRate} onChange={handleChange('interestRate')} unit={strings.unitPercent} help={strings.helpInterestRate} invalidMessage={inv} />
             <FormField label={strings.insuranceRate} value={values.insuranceRate} onChange={handleChange('insuranceRate')} unit={strings.unitPercent} help={strings.helpInsuranceRate} invalidMessage={inv} />
             <YearsField
+              maxYears={MAX_DURATION_MONTHS / 12}
               label={strings.loanDurationYears}
               months={values.loanDurationMonths}
-              onMonthsChange={(m) => setValues((prev) => ({ ...prev, loanDurationMonths: m || '1' }))}
+              onMonthsChange={(m) => setValues((prev) => ({ ...prev, loanDurationMonths: m }))}
               unit={strings.unitYears}
               help={strings.helpLoanDuration}
               invalidMessage={inv}
             />
+            {!values.loanDurationMonths && (
+              <span className="form-field-hint">{`auto : ${DEFAULT_LOAN_MONTHS / 12} ${strings.unitYears}`}</span>
+            )}
             <label className="form-field">
               <span className="field-label">{strings.deferralType}</span>
               <select className="field-input" value={values.deferralType} onChange={handleDeferralTypeChange}>
@@ -463,6 +502,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
         content: (
           <div className="form-card-body">
             <YearsField
+              maxYears={MAX_DURATION_MONTHS / 12}
               label={strings.resaleHoldingYears}
               months={values.resaleHoldingMonths}
               onMonthsChange={(m) => setValues((prev) => ({ ...prev, resaleHoldingMonths: m }))}
@@ -488,16 +528,15 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
             />
             {saleGain && (() => {
               const signed = (v: number) => `${v >= 0 ? '+\u00a0' : '\u2212\u00a0'}${currencyFormatter.format(Math.abs(v))}`
-              const hasResaleProject =
-                toNumber(values.resalePrice ?? '0') > 0 && toNumber(values.resaleHoldingMonths ?? '0') > 0
               const irrSuffix =
                 saleGain.irr != null
                   ? strings.saleGainIrrSuffix.replace('{irr}', percentFormatter.format(saleGain.irr / 100))
                   : ''
-              // Argent réellement sorti de la poche (apport + cash-flows négatifs)
-              // vs argent récupéré (revente nette + cash-flows positifs)
-              const invested = saleGain.apport + Math.max(0, -saleGain.operatingCF)
-              const recovered = saleGain.saleNet + Math.max(0, saleGain.operatingCF)
+              // Argent réellement sorti de la poche (apport, cash-flows négatifs, vente
+              // qui ne solde pas le crédit) vs argent récupéré
+              const invested =
+                saleGain.apport + Math.max(0, -saleGain.operatingCF) + Math.max(0, -saleGain.saleNet)
+              const recovered = Math.max(0, saleGain.saleNet) + Math.max(0, saleGain.operatingCF)
               const phrase = (invested <= 0
                 ? strings.saleGainPhraseNoApport
                 : saleGain.gain >= 0
@@ -514,7 +553,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
                     {strings.saleGainTitle}
                     <HelpTip text={strings.helpSaleGain} />
                   </h4>
-                  {!hasResaleProject && <p className="sale-gain-assumption">{strings.saleGainAssumption}</p>}
+                  {!hasResaleProject(values) && <p className="sale-gain-assumption">{strings.saleGainAssumption}</p>}
                   <div className="sale-gain-rows">
                     <div className="sale-gain-row">
                       <span>{strings.saleGainApport}</span>
@@ -571,14 +610,21 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
             </label>
             <p className="regime-hint">{strings[`regimeHint_${values.taxRegime}`]}</p>
             <FormField label={strings.marginalTaxRate} value={values.marginalTaxRate} onChange={handleChange('marginalTaxRate')} unit={strings.unitPercent} help={strings.helpTmi} invalidMessage={inv} />
-            <FormField label={strings.socialChargesRate} value={values.socialChargesRate} onChange={handleChange('socialChargesRate')} unit={strings.unitPercent} help={strings.helpSocialCharges} invalidMessage={inv} />
-            <FormField label={strings.corporateTaxRate} value={values.corporateTaxRate} onChange={handleChange('corporateTaxRate')} unit={strings.unitPercent} help={strings.helpCorporateTax} invalidMessage={inv} />
-            {(values.taxRegime === 'lmnp_reel' || values.taxRegime === 'lmnp_reel_2027') && (
+            {values.taxRegime !== 'none' && values.taxRegime !== 'sci_is' && (
+              <div>
+                <FormField label={strings.socialChargesRate} value={isAutoSocialCharges ? '' : values.socialChargesRate} onChange={handleChange('socialChargesRate')} unit={strings.unitPercent} help={strings.helpSocialCharges} invalidMessage={inv} />
+                <span className="form-field-hint">
+                  {`${isAutoSocialCharges ? 'auto : ' : ''}${percentFormatter.format(resolveSocialChargesRate(values.socialChargesRate, values.taxRegime))}`}
+                </span>
+              </div>
+            )}
+            {values.taxRegime === 'sci_is' && <p className="regime-hint">{strings.helpCorporateTax}</p>}
+            {(values.taxRegime === 'lmnp_reel' || values.taxRegime === 'lmnp_reel_2027' || values.taxRegime === 'sci_is') && (
               <div>
                 <FormField label={strings.buildingDepreciationPercent} value={values.buildingDepreciationPercent ?? ''} onChange={handleChange('buildingDepreciationPercent')} unit={strings.unitPercent} help={strings.helpBuildingDepreciation} invalidMessage={inv} />
                 {!values.buildingDepreciationPercent && (
                   <span className="form-field-hint">
-                    {`auto : ${percentFormatter.format(LMNP_DEFAULT_BUILDING_RATE_PERCENT / 100)}`}
+                    {`auto : ${percentFormatter.format(DEFAULT_BUILDING_RATE_PERCENT / 100)}`}
                   </span>
                 )}
               </div>
@@ -620,7 +666,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
                           </div>
                           <div className="pfu-detail-tooltip-row">
                             <span>{strings.flatTaxResaleNet}</span>
-                            <span>{currencyFormatter.format(flatTaxDetail.resalePrice)} − {currencyFormatter.format(flatTaxDetail.crdAtResale)} − {currencyFormatter.format(flatTaxDetail.corporateTaxOnGain)} = {currencyFormatter.format(flatTaxDetail.resaleNet)}</span>
+                            <span>{currencyFormatter.format(flatTaxDetail.resalePrice)} − {currencyFormatter.format(flatTaxDetail.saleCosts)} − {currencyFormatter.format(flatTaxDetail.crdAtResale)} − {currencyFormatter.format(flatTaxDetail.corporateTaxOnGain)} = {currencyFormatter.format(flatTaxDetail.resaleNet)}</span>
                           </div>
                           <div className="pfu-detail-tooltip-row pfu-detail-tooltip-total">
                             <span>{strings.flatTaxTotalAccumulated}</span>
@@ -670,14 +716,8 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
               <ResultTile label={strings.cashOnCash} value={percentFormatter.format(results.cashOnCash)} help={strings.helpCashOnCash} />
               <ResultTile label={strings.annualCashflowAfterTax} value={currencyFormatter.format(results.annualCashflowAfterTax)} variant={results.annualCashflowAfterTax >= 0 ? 'positive' : 'negative'} />
             </div>
-{results.referenceYear > 1 && (
-              <p className="results-deferral-note">
-                {strings.resultsDeferralNote
-                  .replace('{months}', values.deferralMonths || '0')
-                  .replace('{year}', String(results.referenceYear))}
-              </p>
-            )}
-                        <h3 className="results-breakdown-title">{strings.breakdownTitle}</h3>
+            {resultsNotes}
+            <h3 className="results-breakdown-title">{strings.breakdownTitle}</h3>
             <div className="results-breakdown">
               <BreakdownRow label={strings.totalCost} value={currencyFormatter.format(results.totalCost)} />
               <BreakdownRow label={strings.loanAmount} value={currencyFormatter.format(results.loanAmount)} />
@@ -724,6 +764,10 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
                 flatTax: strings.chartChargeFlatTax,
                 saleFees: strings.chartChargeSaleFees,
                 ira: strings.chartChargeIra,
+                year: strings.tableYear,
+                cfe: strings.annualCFE,
+                accounting: strings.annualAccountingFees,
+                loanPayoff: strings.chartChargeLoanPayoff,
               }}
             />
           </div>
@@ -734,7 +778,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
         title: strings.tableTitle,
         content:
           values.taxRegime !== 'none' ||
-          (values.resalePrice && Number(values.resalePrice) > 0 && values.resaleHoldingMonths && Number(values.resaleHoldingMonths) > 0) ? (
+          hasResaleProject(values) ? (
             <div className="yearly-table-wrapper">
               <table className="yearly-table">
                 <thead>
@@ -843,7 +887,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
                   key={preset.key}
                   type="button"
                   className="preset-chip"
-                  onClick={() => setValues(preset.values)}
+                  onClick={() => replaceSimulation(preset.values)}
                 >
                   {strings[preset.labelKey]}
                 </button>
@@ -854,9 +898,10 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
             <FormField label={strings.ownFunds} value={values.ownFunds} onChange={handleChange('ownFunds')} unit={strings.unitEuro} help={strings.helpOwnFunds} invalidMessage={inv} />
             <div className="two-col">
               <YearsField
+                maxYears={MAX_DURATION_MONTHS / 12}
                 label={strings.loanDurationYears}
                 months={values.loanDurationMonths}
-                onMonthsChange={(m) => setValues((prev) => ({ ...prev, loanDurationMonths: m || '1' }))}
+                onMonthsChange={(m) => setValues((prev) => ({ ...prev, loanDurationMonths: m }))}
                 unit={strings.unitYears}
                 help={strings.helpLoanDuration}
                 invalidMessage={inv}
@@ -913,13 +958,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
               <ResultTile label={strings.grossYield} value={percentFormatter.format(results.grossYield)} help={strings.helpGrossYield} />
               <ResultTile label={strings.netYield} value={percentFormatter.format(results.netYield)} help={strings.helpNetYield} />
             </div>
-            {results.referenceYear > 1 && (
-              <p className="results-deferral-note">
-                {strings.resultsDeferralNote
-                  .replace('{months}', values.deferralMonths || '0')
-                  .replace('{year}', String(results.referenceYear))}
-              </p>
-            )}
+            {resultsNotes}
             <h4 className="simple-projection-title">{strings.simpleProjectionTitle}</h4>
             {compactTable}
             <p className="simple-table-note">{strings.simpleTableNote}</p>
@@ -953,6 +992,10 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
                 flatTax: strings.chartChargeFlatTax,
                 saleFees: strings.chartChargeSaleFees,
                 ira: strings.chartChargeIra,
+                year: strings.tableYear,
+                cfe: strings.annualCFE,
+                accounting: strings.annualAccountingFees,
+                loanPayoff: strings.chartChargeLoanPayoff,
               }}
             />
           </div>
@@ -980,7 +1023,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
           type="rental"
           currentData={values}
           onLoad={(data) => {
-            setValues({ ...INITIAL_VALUES, ...(data as SimulationFormValues) })
+            replaceSimulation({ ...INITIAL_VALUES, ...(data as SimulationFormValues) })
           }}
           strings={strings}
         />
@@ -989,7 +1032,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
           data={values}
           onImport={(data) => {
             const d = data as SimulationFormValues & { loanDurationYears?: string }
-            setValues({
+            replaceSimulation({
               ...d,
               loanDurationMonths: d.loanDurationMonths ?? String((Number(d.loanDurationYears) || 20) * 12),
               deferralMonths: d.deferralMonths ?? '0',

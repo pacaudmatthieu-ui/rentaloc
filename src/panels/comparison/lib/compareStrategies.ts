@@ -1,6 +1,7 @@
 import type { CalculatedSimulation } from './detectBestScenario'
 import type { ComparisonSimulation } from '../../../shared/types/comparison'
 import type { MarchandDeBiensValues } from '../../property-flip/model/types'
+import { toNumber } from '../../../shared/lib/format'
 
 export interface StrategyComparisonResult {
   hasMixedTypes: boolean
@@ -14,7 +15,8 @@ export interface StrategyComparisonResult {
       } | null
       flip: {
         margin: number
-        totalProfit: number
+        /** Bénéfice net après IS */
+        netProfit: number
         holdingPeriodMonths: number
         annualizedReturn?: number
       } | null
@@ -37,8 +39,8 @@ export interface StrategyComparisonResult {
   profitabilityComparison?: {
     rentalAnnualizedReturn?: number
     flipAnnualizedReturn?: number
-    moreProfitable?: 'rental' | 'flip' | 'equal'
-    explanation: string
+    /** 'none' : aucun des deux projets n'est rentable */
+    moreProfitable: 'rental' | 'flip' | 'equal' | 'none'
   }
 }
 
@@ -106,32 +108,18 @@ export function compareStrategies(
     const rentalNetYield = firstRental.netYield || 0
     const flipAnnualized = flipAnnualizedReturn || 0
 
-    let moreProfitable: 'rental' | 'flip' | 'equal' = 'equal'
-    let explanation = ''
-
-    if (flipAnnualized > 0 && rentalNetYield > 0) {
-      if (flipAnnualized > rentalNetYield) {
-        moreProfitable = 'flip'
-        explanation = `Property flipping has higher annualized return (${(flipAnnualized * 100).toFixed(1)}%) compared to rental net yield (${(rentalNetYield * 100).toFixed(1)}%)`
-      } else if (rentalNetYield > flipAnnualized) {
-        moreProfitable = 'rental'
-        explanation = `Rental investment has higher net yield (${(rentalNetYield * 100).toFixed(1)}%) compared to flip annualized return (${(flipAnnualized * 100).toFixed(1)}%)`
-      } else {
-        explanation = 'Both strategies have similar profitability'
-      }
-    } else if (flipAnnualized > 0) {
-      moreProfitable = 'flip'
-      explanation = 'Property flipping shows positive annualized return'
-    } else if (rentalNetYield > 0) {
-      moreProfitable = 'rental'
-      explanation = 'Rental investment shows positive net yield'
-    }
+    // Comparaison à la précision affichée (0,1 %)
+    const rentalDisplayed = Math.round(rentalNetYield * 1000)
+    const flipDisplayed = Math.round(flipAnnualized * 1000)
+    let moreProfitable: 'rental' | 'flip' | 'equal' | 'none'
+    if (rentalDisplayed <= 0 && flipDisplayed <= 0) moreProfitable = 'none'
+    else if (rentalDisplayed === flipDisplayed) moreProfitable = 'equal'
+    else moreProfitable = flipDisplayed > rentalDisplayed ? 'flip' : 'rental'
 
     profitabilityComparison = {
       rentalAnnualizedReturn: rentalNetYield,
       flipAnnualizedReturn: flipAnnualized,
       moreProfitable,
-      explanation,
     }
   }
 
@@ -150,7 +138,7 @@ export function compareStrategies(
         flip: firstFlip && 'margin' in firstFlip
           ? {
               margin: firstFlip.margin || 0,
-              totalProfit: firstFlip.totalProfit || 0,
+              netProfit: firstFlip.netProfit || 0,
               holdingPeriodMonths: flipHoldingPeriodMonths || 0,
               annualizedReturn: flipAnnualizedReturn,
             }
@@ -176,6 +164,23 @@ export function compareStrategies(
   }
 }
 
+/** Phrase d'explication dans la langue de l'interface */
+export function getStrategyExplanation(
+  comparison: NonNullable<StrategyComparisonResult['profitabilityComparison']>,
+  strings: Record<string, string>,
+  percentFormatter: Intl.NumberFormat,
+): string {
+  const templates = {
+    rental: strings.strategyExplanationRental,
+    flip: strings.strategyExplanationFlip,
+    equal: strings.strategyExplanationEqual,
+    none: strings.strategyExplanationNone,
+  }
+  return templates[comparison.moreProfitable]
+    .replace('{rental}', percentFormatter.format(comparison.rentalAnnualizedReturn ?? 0))
+    .replace('{flip}', percentFormatter.format(comparison.flipAnnualizedReturn ?? 0))
+}
+
 /**
  * Extract holding period from flip simulation data
  */
@@ -183,6 +188,6 @@ function extractHoldingPeriod(sim: ComparisonSimulation): number | null {
   if (sim.type !== 'property-flipping') return null
   
   const flipData = sim.data as MarchandDeBiensValues
-  const durationMonths = parseFloat(flipData.durationMonths) || 0
+  const durationMonths = toNumber(flipData.durationMonths)
   return durationMonths > 0 ? durationMonths : null
 }

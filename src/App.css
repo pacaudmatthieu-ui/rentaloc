@@ -1938,7 +1938,6 @@
   border: 1px solid #E9E0CC;
   overflow: hidden;
   min-width: 280px;
-  max-height: 80vh;
 }
 
 .comparison-column-header {
@@ -2307,7 +2306,7 @@
 }
 
 .comparison-tax-yearly-table thead {
-  background: rgba(12, 26, 20, 0.7);
+  background: #3F5354;
   border-bottom: 2px solid #E9E0CC;
 }
 
@@ -2315,7 +2314,7 @@
   padding: 0.75rem;
   text-align: center;
   font-weight: 600;
-  color: #5C7370;
+  color: #FBF7EC;
   border-right: 1px solid #EFE7D4;
   white-space: nowrap;
 }
@@ -2330,7 +2329,7 @@
   position: sticky;
   left: 0;
   z-index: 1;
-  background: rgba(12, 26, 20, 0.7);
+  background: #3F5354;
 }
 
 .comparison-tax-year-header {
@@ -2369,16 +2368,15 @@
 }
 
 .comparison-tax-regime-cell {
-  background: rgba(64, 63, 61, 0.10);
+  background: #ECEBE8;
   font-weight: 500;
   position: sticky;
   left: 0;
   z-index: 1;
-  background: rgba(64, 63, 61, 0.10);
 }
 
 .comparison-tax-yearly-table tbody tr.comparison-tax-row-best .comparison-tax-regime-cell {
-  background: rgba(62, 102, 80, 0.15);
+  background: #E1E8E4;
 }
 
 .comparison-tax-regime-name {
@@ -2443,10 +2441,6 @@
     grid-template-columns: 1fr !important;
   }
   
-  .comparison-column {
-    max-height: none;
-  }
-
   .comparison-strategy-grid {
     grid-template-columns: 1fr;
   }

@@ -61,7 +61,7 @@ export function IRRTooltipContent({
       {details.annualCashflows.length > 0 && (
         <div className="chart-tooltip-section">
           <div className="chart-tooltip-title" style={{ fontSize: '0.75rem', marginTop: '0.5rem', marginBottom: '0.25rem' }}>
-            Flux annuels
+            Flux annuels (revente incluse la dernière année)
           </div>
           {details.annualCashflows.map((cf, index) => (
             <div key={index} className="chart-tooltip-row">
@@ -74,10 +74,10 @@ export function IRRTooltipContent({
 
       <div className="chart-tooltip-section">
         <div className="chart-tooltip-title" style={{ fontSize: '0.75rem', marginTop: '0.5rem', marginBottom: '0.25rem' }}>
-          Revente
+          dont revente
         </div>
         <div className="chart-tooltip-row">
-          <span>Prix de vente</span>
+          <span>Prix de vente net de frais</span>
           <span>{currencyFormatter.format(details.saleProceeds)}</span>
         </div>
         <div className="chart-tooltip-row">
