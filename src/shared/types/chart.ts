@@ -18,6 +18,10 @@ export type ChargesBreakdown = {
   saleFees?: number
   /** Indemnité de remboursement anticipé du prêt — année de revente */
   ira?: number
+  cfe?: number
+  accounting?: number
+  /** Solde du crédit remboursé — année de revente */
+  loanPayoff?: number
 }
 
 export type YearlyChartPoint = {

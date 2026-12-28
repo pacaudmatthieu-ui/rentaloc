@@ -95,13 +95,12 @@ export function buildRentalReport(
 ): HTMLElement {
   const cf = results.monthlyCashflowAfterTax
   const heroTone = cf >= 0 ? S.heroPos : S.heroNeg
-  const years = Math.round(toNumber(values.loanDurationMonths) / 12)
-  const notaryFees = values.notaryFeesOverride
+  const years = Number((toNumber(values.loanDurationMonths) / 12).toFixed(1)).toLocaleString(locale === 'fr' ? 'fr-FR' : 'en-US')
+  const notaryFees = values.notaryFeesOverride?.trim()
     ? toNumber(values.notaryFeesOverride)
     : toNumber(values.purchasePrice) * (values.reducedNotaryFees ? 0.03 : 0.08)
 
   const rows = tableData
-    .slice(0, 30)
     .map(
       (r) => `
       <tr class="pdf-avoid">
@@ -122,7 +121,7 @@ export function buildRentalReport(
     <div class="pdf-avoid" style="${S.hero}">
       <span style="${S.heroFig}${heroTone}">${esc(currency.format(cf))}</span>
       <span style="${S.heroUnit}"> ${esc(strings.verdictPerMonth)}</span>
-      <div style="${S.heroPhrase}">${esc(strings.reportRentalSubtitle)}</div>
+      <div style="${S.heroPhrase}">${esc(strings.reportRentalSubtitle)}${results.referenceYear > 1 ? ` — ${esc(strings.reportReferenceYear.replace('{year}', String(results.referenceYear)))}` : ''}</div>
     </div>
     ${tiles([
       { label: strings.grossYield, value: percent.format(results.grossYield), tone: 'pos' },
@@ -142,7 +141,7 @@ export function buildRentalReport(
     ${kv(strings.guaranteeFees, currency.format(toNumber(values.guaranteeFees)))}
     ${kv(strings.totalCost, currency.format(results.totalCost))}
     <div style="${S.h2}">${esc(strings.reportAssumptions)}</div>
-    ${kv(strings.monthlyRent, `${currency.format(toNumber(values.monthlyRent))} / ${strings.unitMonths.replace(/s$/, '')}`)}
+    ${kv(strings.monthlyRent, `${currency.format(toNumber(values.monthlyRent))} ${strings.verdictPerMonthShort}`)}
     ${kv(strings.ownFunds, currency.format(toNumber(values.ownFunds)))}
     ${kv(strings.loanDurationYears, `${years} ${strings.unitYears}`)}
     ${kv(strings.interestRate, `${esc(values.interestRate)} %`)}

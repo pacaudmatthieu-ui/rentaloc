@@ -18,6 +18,16 @@ export const FLAT_TAX_RATE = 0.314
 /** Prélèvements sociaux sur revenus fonciers et PV immobilières (CSG 9,2 % maintenue) */
 export const SOCIAL_CHARGES_IMMO_RATE = 0.172
 
+/** Prélèvements sociaux sur la location meublée non professionnelle (CSG 10,6 %, LFSS 2026) */
+export const SOCIAL_CHARGES_LMNP_RATE = 0.186
+
+/** Plus-value des particuliers : forfaits légaux majorant le prix d'acquisition (art. 150 VB II) */
+export const PV_ACQUISITION_FEES_FLAT_RATE = 0.075
+export const PV_WORKS_FLAT_RATE = 0.15
+
+/** Déficits IS : imputation libre jusqu'à 1 M€, puis 50 % du bénéfice au-delà (art. 209 I CGI) */
+export const IS_DEFICIT_FREE_CAP = 1000000
+
 /** IR proportionnel sur les plus-values immobilières des particuliers */
 export const PV_IR_RATE = 0.19
 
@@ -30,9 +40,9 @@ export const IS_STANDARD_RATE = 0.25
 export const MICRO_FONCIER_ABATTEMENT = 0.3
 export const MICRO_FONCIER_CAP = 15000
 
-/** Micro-BIC location meublée longue durée : abattement 50 %, plafond 77 700 € */
+/** Micro-BIC location meublée longue durée : abattement 50 %, plafond 83 600 € (2026-2028) */
 export const MICRO_BIC_ABATTEMENT = 0.5
-export const MICRO_BIC_CAP = 77700
+export const MICRO_BIC_CAP = 83600
 
 /** Déficit foncier : imputation sur le revenu global plafonnée (art. 156 CGI) */
 export const DEFICIT_FONCIER_GLOBAL_CAP = 10700

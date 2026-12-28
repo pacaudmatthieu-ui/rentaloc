@@ -89,6 +89,7 @@ function App() {
   useEffect(() => {
     const shared = parseShareHash(window.location.hash)
     if (!shared) return
+    saveCurrentSimulationComparisonId(null)
     history.replaceState(null, '', window.location.pathname + window.location.search)
     if (shared.type === 'rental') {
       saveRentalSimulation(shared.data)

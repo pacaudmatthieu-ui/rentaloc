@@ -107,7 +107,7 @@ export const INITIAL_VALUES: SimulationFormValues = {
   taxRegime: 'lmnp_micro_bic',
   feesAmortizeYear1: true,
   marginalTaxRate: '30',
-  socialChargesRate: '17.2',
+  socialChargesRate: '',
   corporateTaxRate: '25',
   resaleHoldingMonths: '',
   resalePrice: '',

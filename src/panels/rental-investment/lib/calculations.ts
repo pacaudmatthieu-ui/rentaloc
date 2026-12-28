@@ -4,10 +4,11 @@ import {
   LAND_PERCENT,
   FURNITURE_DEPRECIATION_RATE,
   BAILLEUR_PRIVE_BUILDING_RATE,
-  BAILLEUR_PRIVE_TAX_CAP_EUR,
+  BAILLEUR_PRIVE_DEDUCTION_CAP_EUR,
   DEFAULT_BUILDING_RATE_PERCENT,
   LMNP_2027_BUILDING_RATE_CAP,
   LMNP_2027_BUILDING_CAP_EUR,
+  DEFAULT_LOAN_MONTHS,
 } from './constants'
 
 /** LMNP au réel, règles actuelles ou règles 2027 (mêmes charges : CFE, comptable, frais année 1) */
@@ -22,6 +23,11 @@ import {
   MICRO_BIC_CAP,
   DEFICIT_FONCIER_GLOBAL_CAP,
   DEFICIT_CARRYFORWARD_YEARS,
+  IS_DEFICIT_FREE_CAP,
+  PV_ACQUISITION_FEES_FLAT_RATE,
+  PV_WORKS_FLAT_RATE,
+  SOCIAL_CHARGES_IMMO_RATE,
+  SOCIAL_CHARGES_LMNP_RATE,
   computeIS,
   computeMarginalIS,
   computePVParticuliers,
@@ -36,9 +42,50 @@ function getNotaryFees(purchasePrice: number, reducedNotaryFees?: boolean, notar
   return purchasePrice * (reducedNotaryFees ? 0.03 : 0.08)
 }
 
+/**
+ * Prélèvements sociaux selon le régime : 18,6 % en meublé, 17,2 % en location nue.
+ * Une saisie vide ou égale à l'un des deux taux légaux suit le régime (les
+ * simulations enregistrées contiennent 17,2 % quel que soit le régime).
+ */
+export function resolveSocialChargesRate(value: string | undefined, regime: TaxRegime): number {
+  const legal =
+    isLmnpReel(regime) || regime === 'lmnp_micro_bic'
+      ? SOCIAL_CHARGES_LMNP_RATE
+      : SOCIAL_CHARGES_IMMO_RATE
+  const typed = (value ?? '').trim()
+  if (typed === '') return legal
+  const rate = toNumber(typed) / 100
+  const isLegalRate = [SOCIAL_CHARGES_LMNP_RATE, SOCIAL_CHARGES_IMMO_RATE].some(
+    (r) => Math.abs(r - rate) < 1e-6,
+  )
+  return isLegalRate ? legal : rate
+}
+
+/** Location nue au réel : seuls régimes où les travaux se déduisent des loyers */
+function isFoncierReel(regime: TaxRegime): boolean {
+  return regime === 'reel_foncier' || regime === 'sci_ir'
+}
+
+/** Projet de revente renseigné : il faut une durée ET un prix */
+export function hasResaleProject(values: SimulationFormValues): boolean {
+  return toNumber(values.resalePrice) > 0 && toNumber(values.resaleHoldingMonths) > 0
+}
+
 /** Part amortie l'année donnée, en linéaire : s'arrête une fois 100 % de la valeur amortie */
 function linearShare(rate: number, yearIndex: number): number {
   return Math.max(0, Math.min(rate, 1 - rate * yearIndex))
+}
+
+export type YearDepreciation = {
+  /** Frais d'acquisition passés en charges l'année 1 (option LMNP réel / SCI IS) */
+  acquisitionFees: number
+  /** Amortissement calculé (bâti, travaux, mobilier), avant toute limite */
+  total: number
+  /** Parts déductibles suivies à part : elles sont traitées différemment à la revente */
+  deductibleAcquisition: number
+  deductibleWorks: number
+  /** Amortissement que la loi permet de déduire (bâti, travaux, mobilier) */
+  deductible: number
 }
 
 /**
@@ -59,61 +106,63 @@ export function computeDepreciationForYear(
   yearIndex: number,
   feesAmortizeYear1: boolean,
   buildingRate: number = DEFAULT_BUILDING_RATE_PERCENT / 100,
-): { building: number; furniture: number; acquisitionFees: number; total: number; deductible: number } {
-  const buildingBaseFull =
-    (purchasePrice + notaryFees + agencyFees + renovationBudget) *
-    (1 - LAND_PERCENT)
-  const buildingBaseWithoutFees =
-    (purchasePrice + renovationBudget) * (1 - LAND_PERCENT)
-
-  let building = 0
-  let deductibleBuilding: number | null = null
-  let furniture = 0
-  let acquisitionFees = 0
-
+): YearDepreciation {
   const useFeesYear1 =
     feesAmortizeYear1 && (isLmnpReel(taxRegime) || taxRegime === 'sci_is')
+
+  let acquisition = 0
+  let works = 0
+  let furniture = 0
+  // Part du bâti que la loi permet de déduire
+  let deductibleShare = 1
 
   switch (taxRegime) {
     case 'lmnp_reel':
     case 'lmnp_reel_2027':
     case 'sci_is': {
-      const buildingBase = useFeesYear1 ? buildingBaseWithoutFees : buildingBaseFull
-      building = buildingBase * linearShare(buildingRate, yearIndex)
-      if (taxRegime === 'lmnp_reel_2027') {
-        // LF 2027 : amortissement de l'immeuble déductible dans la limite de
-        // 2,5 %/an de la base hors terrain ET de 10 000 €/an par foyer.
-        // Le mobilier n'est pas visé par le texte (« l'amortissement de ces
-        // locaux ») : il reste amorti normalement.
-        deductibleBuilding = Math.min(
-          building,
-          buildingBase * LMNP_2027_BUILDING_RATE_CAP,
+      // Le terrain n'est pas amortissable ; il ne concerne que le prix d'achat, pas les travaux
+      const acquisitionBase =
+        (purchasePrice + (useFeesYear1 ? 0 : notaryFees + agencyFees)) * (1 - LAND_PERCENT)
+      const share = linearShare(buildingRate, yearIndex)
+      acquisition = acquisitionBase * share
+      works = renovationBudget * share
+      furniture = furnitureBudget * linearShare(FURNITURE_DEPRECIATION_RATE, yearIndex)
+      if (taxRegime === 'lmnp_reel_2027' && share > 0) {
+        // LF 2027 : bâti déductible dans la limite de 2,5 %/an de la base hors
+        // terrain ET de 10 000 €/an par foyer. Le mobilier n'est pas visé par le
+        // texte (« l'amortissement de ces locaux ») : il reste amorti normalement.
+        const building = acquisition + works
+        const cap = Math.min(
+          (acquisitionBase + renovationBudget) * LMNP_2027_BUILDING_RATE_CAP,
           LMNP_2027_BUILDING_CAP_EUR,
         )
-      }
-      furniture = furnitureBudget * linearShare(FURNITURE_DEPRECIATION_RATE, yearIndex)
-      if (useFeesYear1 && yearIndex === 0) {
-        acquisitionFees = notaryFees + agencyFees
+        if (building > cap) deductibleShare = cap / building
       }
       break
     }
-    case 'reel_foncier':
-    case 'sci_ir':
-      // Pas d'amortissement comptable en réel foncier / SCI IR (location nue)
+    case 'bailleur_prive': {
+      const share = linearShare(BAILLEUR_PRIVE_BUILDING_RATE, yearIndex)
+      acquisition = purchasePrice * (1 - LAND_PERCENT) * share
+      works = renovationBudget * share
+      const building = acquisition + works
+      if (building > BAILLEUR_PRIVE_DEDUCTION_CAP_EUR) {
+        deductibleShare = BAILLEUR_PRIVE_DEDUCTION_CAP_EUR / building
+      }
       break
-    case 'bailleur_prive':
-      building = buildingBaseFull * BAILLEUR_PRIVE_BUILDING_RATE
-      break
+    }
     default:
+      // Pas d'amortissement en location nue (réel foncier, SCI IR) ni en micro
       break
   }
 
+  const deductibleAcquisition = acquisition * deductibleShare
+  const deductibleWorks = works * deductibleShare
   return {
-    building,
-    furniture,
-    acquisitionFees,
-    total: building + furniture,
-    deductible: (deductibleBuilding ?? building) + furniture,
+    acquisitionFees: useFeesYear1 && yearIndex === 0 ? notaryFees + agencyFees : 0,
+    total: acquisition + works + furniture,
+    deductibleAcquisition,
+    deductibleWorks,
+    deductible: deductibleAcquisition + deductibleWorks + furniture,
   }
 }
 
@@ -213,7 +262,7 @@ export function computeAmortizationSchedule(
     principalPerYear[yearIndex] += principal
     paymentPerYear[yearIndex] += payment
     if (m % 12 === 11 || m === months - 1) {
-      balanceEndOfYear[yearIndex] = balance
+      balanceEndOfYear[yearIndex] = Math.abs(balance) < 0.005 ? 0 : balance
     }
   }
 
@@ -243,6 +292,10 @@ type EngineInputs = {
   totalCost: number
   loanAmount: number
   loanDurationMonths: number
+  /** Mois de différé réellement appliqués (0 sans prêt ou sans différé) */
+  deferralMonths: number
+  /** Échéance mensuelle hors assurance pendant le différé */
+  deferralMonthlyPayment: number
   schedule: AmortizationSchedule
   monthlyInsurance: number
   monthlyRent: number
@@ -260,7 +313,8 @@ type EngineInputs = {
   tmiPlusSocial: number
   taxRegime: TaxRegime
   feesAmortizeYear1: boolean
-  acquisitionCostForPV: number
+  /** SCI IS : appliquer la flat tax sur le boni retiré à la revente */
+  withdrawFlatTax: boolean
   interestRate: number
   /** Revalorisation annuelle des charges (taxe foncière, copro, entretien…) */
   chargesRevaluationRate: number
@@ -280,11 +334,12 @@ function parseInputs(values: SimulationFormValues): EngineInputs {
   const agencyFees = toNumber(values.agencyFees)
   const renovationBudget = toNumber(values.renovationBudget)
   const furnitureBudget = toNumber(values.furnitureBudget)
-  const ownFunds = toNumber(values.ownFunds)
   const interestRate = toNumber(values.interestRate) / 100
   const insuranceRate = toNumber(values.insuranceRate) / 100
-  const loanDurationMonths = Math.max(toNumber(values.loanDurationMonths), 1)
-  const deferralMonths = Math.max(0, Math.min(toNumber(values.deferralMonths ?? '0'), loanDurationMonths - 1))
+  const loanDurationMonths = Math.max(
+    Math.round(toNumber(values.loanDurationMonths)) || DEFAULT_LOAN_MONTHS,
+    1,
+  )
   const deferralType = (values.deferralType || 'none') as 'none' | 'partial' | 'total'
   const loanFees = toNumber(values.loanFees)
   const guaranteeFees = toNumber(values.guaranteeFees)
@@ -297,7 +352,13 @@ function parseInputs(values: SimulationFormValues): EngineInputs {
     furnitureBudget +
     loanFees +
     guaranteeFees
+  // Au-delà du coût du projet, l'apport n'est pas investi
+  const ownFunds = Math.min(toNumber(values.ownFunds), totalCost)
   const loanAmount = Math.max(totalCost - ownFunds, 0)
+  const deferralMonths =
+    loanAmount > 0 && deferralType !== 'none'
+      ? Math.max(0, Math.min(Math.round(toNumber(values.deferralMonths)), loanDurationMonths - 1))
+      : 0
 
   const schedule = computeAmortizationSchedule(
     loanAmount,
@@ -308,7 +369,7 @@ function parseInputs(values: SimulationFormValues): EngineInputs {
   )
 
   const marginalTaxRate = toNumber(values.marginalTaxRate) / 100
-  const socialChargesRate = toNumber(values.socialChargesRate) / 100
+  const socialChargesRate = resolveSocialChargesRate(values.socialChargesRate, values.taxRegime)
 
   return {
     purchasePrice,
@@ -322,6 +383,8 @@ function parseInputs(values: SimulationFormValues): EngineInputs {
     totalCost,
     loanAmount,
     loanDurationMonths,
+    deferralMonths,
+    deferralMonthlyPayment: deferralType === 'partial' ? (loanAmount * interestRate) / 12 : 0,
     schedule,
     monthlyInsurance: loanAmount * (insuranceRate / 12),
     monthlyRent: toNumber(values.monthlyRent),
@@ -339,7 +402,7 @@ function parseInputs(values: SimulationFormValues): EngineInputs {
     tmiPlusSocial: marginalTaxRate + socialChargesRate,
     taxRegime: values.taxRegime,
     feesAmortizeYear1: values.feesAmortizeYear1,
-    acquisitionCostForPV: purchasePrice + notaryFees + agencyFees + renovationBudget,
+    withdrawFlatTax: values.taxRegime === 'sci_is' && !!values.sciIsWithdrawFlatTax,
     interestRate,
     chargesRevaluationRate: toNumber(values.chargesRevaluationPercent ?? '') / 100,
     resaleFeesRate: toNumber(values.resaleFeesPercent ?? '') / 100,
@@ -367,10 +430,28 @@ type FiscalState = {
   depreciationReserve: number
   /** Cumul des amortissements réellement admis en déduction (réintégration PV — LF 2025) */
   amortizationDeducted: number
+  /** Cumuls déductibles, pour ventiler l'amortissement déduit à la revente */
+  deductibleTotal: number
+  deductibleAcquisition: number
+  deductibleWorks: number
+}
+
+/** Part de l'amortissement déduit revenant à un composant, au prorata des montants déductibles */
+function deductedPart(state: FiscalState, component: number): number {
+  return state.deductibleTotal > 0
+    ? state.amortizationDeducted * (component / state.deductibleTotal)
+    : 0
 }
 
 function createFiscalState(): FiscalState {
-  return { deficits: [], depreciationReserve: 0, amortizationDeducted: 0 }
+  return {
+    deficits: [],
+    depreciationReserve: 0,
+    amortizationDeducted: 0,
+    deductibleTotal: 0,
+    deductibleAcquisition: 0,
+    deductibleWorks: 0,
+  }
 }
 
 function addDeficit(state: FiscalState, year: number, amount: number, unlimited = false) {
@@ -416,7 +497,9 @@ type FiscalYearInput = {
   /** Frais de notaire + agence passés en charges l'année 1 (option LMNP réel / SCI IS) */
   acquisitionFeesExpensed: number
   insuranceCost: number
-  depreciation: { building: number; furniture: number; total: number; deductible: number }
+  depreciation: YearDepreciation
+  /** Travaux d'entretien et d'amélioration déduits l'année 1 en location nue au réel */
+  deductibleWorks: number
 }
 
 type FiscalYearResult = {
@@ -463,7 +546,8 @@ function applyFiscalYear(
       break
     }
     case 'lmnp_reel': {
-      // BIC réel non professionnel.
+      // BIC réel non professionnel : charges déduites quand elles sont engagées,
+      // donc intérêts courus, y compris ceux d'un différé total.
       // Art. 39 C : l'amortissement ne peut pas créer de déficit ; l'excédent part
       // en réserve, reportable sans limite de durée.
       // Le déficit issu des charges (hors amortissement) est reportable 10 ans
@@ -473,7 +557,7 @@ function applyFiscalYear(
         input.insuranceCost +
         input.loanCostsYear1 +
         input.acquisitionFeesExpensed
-      const resultBeforeDepreciation = input.cashIncome - input.interestPaid - charges
+      const resultBeforeDepreciation = input.cashIncome - input.interestAccrued - charges
       if (resultBeforeDepreciation < 0) {
         addDeficit(state, input.y, -resultBeforeDepreciation)
         state.depreciationReserve += input.depreciation.total
@@ -505,7 +589,7 @@ function applyFiscalYear(
         input.insuranceCost +
         input.loanCostsYear1 +
         input.acquisitionFeesExpensed
-      const resultBeforeDepreciation = input.cashIncome - input.interestPaid - charges
+      const resultBeforeDepreciation = input.cashIncome - input.interestAccrued - charges
       if (resultBeforeDepreciation < 0) {
         addDeficit(state, input.y, -resultBeforeDepreciation)
         result.base = resultBeforeDepreciation
@@ -535,8 +619,9 @@ function applyFiscalYear(
       const interestBucket = input.interestPaid + input.insuranceCost + input.loanCostsYear1
       const afterInterest = input.cashIncome - interestBucket
       const interestDeficit = Math.max(0, -afterInterest)
-      const afterCharges = Math.max(afterInterest, 0) - input.operatingCharges
-      result.base = input.cashIncome - interestBucket - input.operatingCharges
+      const deductibleCharges = input.operatingCharges + input.deductibleWorks
+      const afterCharges = Math.max(afterInterest, 0) - deductibleCharges
+      result.base = input.cashIncome - interestBucket - deductibleCharges
       if (afterCharges >= 0 && interestDeficit === 0) {
         const { taxable, used } = consumeDeficits(state, input.y, afterCharges)
         result.carryforwardUsed = used
@@ -582,23 +667,21 @@ function applyFiscalYear(
       break
     }
     case 'bailleur_prive': {
-      // Statut du bailleur privé (PLF 2026 — dispositif à confirmer) :
-      // moteur du réel foncier + amortissement du bâti qui ne peut pas créer de
-      // déficit, avantage fiscal plafonné à 8 000 €/an.
+      // Bailleur privé (LF 2026) : réel foncier + amortissement du logement, qui
+      // ne peut pas créer de déficit et dont la déduction est plafonnée à 8 000 €/an.
       const interestBucket = input.interestPaid + input.insuranceCost + input.loanCostsYear1
       const afterInterest = input.cashIncome - interestBucket
       const interestDeficit = Math.max(0, -afterInterest)
       const afterCharges = Math.max(afterInterest, 0) - input.operatingCharges
-      result.base = input.cashIncome - interestBucket - input.operatingCharges - input.depreciation.total
+      result.base = input.cashIncome - interestBucket - input.operatingCharges - input.depreciation.deductible
       if (afterCharges >= 0 && interestDeficit === 0) {
         const { taxable: taxableFoncier, used } = consumeDeficits(state, input.y, afterCharges)
         result.carryforwardUsed = used
-        const taxFoncier = taxableFoncier * tmiPlusSocial
-        const depreciationUsed = Math.min(input.depreciation.total, taxableFoncier)
-        const advantage = Math.min(depreciationUsed * tmiPlusSocial, BAILLEUR_PRIVE_TAX_CAP_EUR)
+        const depreciationUsed = Math.min(input.depreciation.deductible, taxableFoncier)
+        state.amortizationDeducted += depreciationUsed
         result.depreciationUsed = depreciationUsed
         result.taxable = taxableFoncier - depreciationUsed
-        result.tax = taxFoncier - advantage
+        result.tax = result.taxable * tmiPlusSocial
       } else {
         const chargesDeficit = Math.max(0, -afterCharges)
         const globalDeficitUsed = Math.min(DEFICIT_FONCIER_GLOBAL_CAP, chargesDeficit)
@@ -628,6 +711,10 @@ type EngineYearRow = {
   charges: number
   managementCost: number
   recoverablePaid: number
+  /** Coefficient de revalorisation des charges, CFE et comptabilité : détail du graphique */
+  chargesFactor: number
+  cfeCost: number
+  accountingCost: number
   credit: number
   interest: number
   principal: number
@@ -646,6 +733,9 @@ type EngineYearRow = {
   depreciationReserve: number
   /** Cumul des amortissements admis en déduction à fin d'année (réintégration PV) */
   amortizationDeductedCum: number
+  /** … dont part portant sur le prix d'acquisition, et part portant sur les travaux */
+  amortizationAcquisitionCum: number
+  amortizationWorksCum: number
 }
 
 function simulateYears(inputs: EngineInputs, numYears: number): EngineYearRow[] {
@@ -708,6 +798,10 @@ function simulateYears(inputs: EngineInputs, numYears: number): EngineYearRow[] 
       inputs.buildingRate,
     )
 
+    state.deductibleTotal += depreciation.deductible
+    state.deductibleAcquisition += depreciation.deductibleAcquisition
+    state.deductibleWorks += depreciation.deductibleWorks
+
     const fiscal = applyFiscalYear(
       inputs,
       {
@@ -721,6 +815,7 @@ function simulateYears(inputs: EngineInputs, numYears: number): EngineYearRow[] 
         acquisitionFeesExpensed: depreciation.acquisitionFees,
         insuranceCost,
         depreciation,
+        deductibleWorks: y === 0 && isFoncierReel(inputs.taxRegime) ? inputs.renovationBudget : 0,
       },
       state,
     )
@@ -734,6 +829,9 @@ function simulateYears(inputs: EngineInputs, numYears: number): EngineYearRow[] 
       charges: operatingCharges,
       managementCost,
       recoverablePaid,
+      chargesFactor,
+      cfeCost,
+      accountingCost,
       credit,
       interest: inputs.schedule.interestPerYear[y] ?? 0,
       principal: inputs.schedule.principalPerYear[y] ?? 0,
@@ -754,6 +852,8 @@ function simulateYears(inputs: EngineInputs, numYears: number): EngineYearRow[] 
       deficitRemaining: deficitRemaining(state),
       depreciationReserve: state.depreciationReserve,
       amortizationDeductedCum: state.amortizationDeducted,
+      amortizationAcquisitionCum: deductedPart(state, state.deductibleAcquisition),
+      amortizationWorksCum: deductedPart(state, state.deductibleWorks),
     })
   }
 
@@ -778,29 +878,57 @@ function computeSaleTaxForYear(
   const holdingYears = saleYearIndex + 1
 
   if (inputs.taxRegime === 'sci_is') {
-    const vnc = inputs.totalCost - (row?.amortizationDeductedCum ?? 0)
+    // Valeur nette comptable : les frais déjà passés en charges n'y figurent plus
+    const capitalizedFees = inputs.feesAmortizeYear1 ? 0 : inputs.notaryFees + inputs.agencyFees
+    const vnc =
+      inputs.purchasePrice +
+      capitalizedFees +
+      inputs.renovationBudget +
+      inputs.furnitureBudget -
+      (row?.amortizationDeductedCum ?? 0)
     const gain = Math.max(0, netSalePrice - vnc)
-    return computeMarginalIS(row?.taxable ?? 0, gain)
+    const deficitUsed = Math.min(
+      row?.deficitRemaining ?? 0,
+      Math.min(gain, IS_DEFICIT_FREE_CAP) + Math.max(0, gain - IS_DEFICIT_FREE_CAP) * 0.5,
+    )
+    return computeMarginalIS(row?.taxable ?? 0, gain - deficitUsed)
   }
 
-  const amortizationToReintegrate =
-    isLmnpReel(inputs.taxRegime) ? row?.amortizationDeductedCum ?? 0 : 0
+  // Prix d'acquisition corrigé (formulaire 2048-IMM, lignes 20 à 26) : frais et
+  // travaux au choix pour leur montant réel ou au forfait. Le mobilier et son
+  // amortissement n'y entrent pas.
+  const fees = Math.max(
+    inputs.notaryFees + inputs.agencyFees,
+    inputs.purchasePrice * PV_ACQUISITION_FEES_FLAT_RATE,
+  )
+  const worksAlreadyDeducted =
+    isFoncierReel(inputs.taxRegime) || inputs.taxRegime === 'micro_foncier'
+  const actualWorks = worksAlreadyDeducted
+    ? 0
+    : inputs.renovationBudget - (row?.amortizationWorksCum ?? 0)
+  const works =
+    holdingYears > 5
+      ? Math.max(actualWorks, inputs.purchasePrice * PV_WORKS_FLAT_RATE)
+      : actualWorks
   return computePVParticuliers(
     netSalePrice,
-    inputs.acquisitionCostForPV,
+    inputs.purchasePrice + fees + works,
     holdingYears,
-    amortizationToReintegrate,
+    row?.amortizationAcquisitionCum ?? 0,
   )
 }
 
 export type SaleEvent = {
+  /** Impôt sur la plus-value (IS pour la SCI IS), hors flat tax */
   saleTax: number
+  /** Flat tax sur le boni retiré de la SCI IS (option), sinon 0 */
+  flatTax: number
   crd: number
   /** Frais de revente : agence, diagnostics… (% du prix de vente) */
   saleFees: number
   /** Indemnité de remboursement anticipé : min(6 mois d'intérêts, 3 % du CRD) */
   ira: number
-  /** Ce que la vente rapporte réellement : prix − frais − IRA − impôt − CRD */
+  /** Ce que la vente rapporte réellement : prix − frais − IRA − impôts − CRD */
   netCashDelta: number
 }
 
@@ -821,12 +949,24 @@ function computeSaleEvent(
   const ira = crd > 0 ? Math.min(crd * inputs.interestRate * 0.5, crd * 0.03) : 0
   const netSalePrice = Math.max(0, resalePrice - saleFees)
   const saleTax = computeSaleTaxForYear(inputs, rows, saleYearIndex, netSalePrice)
+  const netBeforeFlatTax = resalePrice - saleFees - ira - saleTax - crd
+
+  // SCI IS + option retrait : le PFU ne frappe que le boni, l'apport est
+  // remboursé en franchise d'impôt
+  let flatTax = 0
+  if (inputs.withdrawFlatTax) {
+    const accumulated = rows
+      .slice(0, saleYearIndex + 1)
+      .reduce((s, r) => s + r.cfBeforeTax - r.tax, netBeforeFlatTax)
+    flatTax = Math.max(0, accumulated - inputs.ownFunds) * FLAT_TAX_RATE
+  }
   return {
     saleTax,
+    flatTax,
     crd,
     saleFees,
     ira,
-    netCashDelta: resalePrice - saleFees - ira - saleTax - crd,
+    netCashDelta: netBeforeFlatTax - flatTax,
   }
 }
 
@@ -841,19 +981,21 @@ export function calculateResults(values: SimulationFormValues): SimulationResult
   // le crédit ne se rembourse pas (ou pas entièrement) et le cashflow paraît
   // mirifique. Les indicateurs de synthèse se calculent donc sur la première
   // année COMPLÈTE après la fin du différé (régime de croisière).
-  const deferralMonths = Math.max(
-    0,
-    Math.min(toNumber(values.deferralMonths ?? '0'), inputs.loanDurationMonths - 1),
+  // Même principe en location nue au réel quand les travaux sont déduits l'année 1.
+  const hasWorksYear1 = isFoncierReel(inputs.taxRegime) && inputs.renovationBudget > 0
+  const referenceYearIndex = Math.min(
+    Math.max(Math.ceil(inputs.deferralMonths / 12), hasWorksYear1 ? 1 : 0),
+    inputs.schedule.loanDurationYears - 1,
   )
-  const deferralType = values.deferralType || 'none'
-  const referenceYearIndex =
-    deferralType !== 'none' && deferralMonths > 0
-      ? Math.min(Math.ceil(deferralMonths / 12), inputs.schedule.loanDurationYears - 1)
-      : 0
   const rows = simulateYears(inputs, referenceYearIndex + 1)
   const yearRef = rows[referenceYearIndex]
-  // Cashflow de l'année 1 (période de différé) — affiché en plus quand différé
-  const yearDeferral = referenceYearIndex > 0 ? rows[0] : null
+  // Cashflow d'un mois de différé, l'année 1 pouvant mélanger différé et mensualités pleines
+  const deferralCashflow =
+    inputs.deferralMonths > 0
+      ? (rows[0].revenue - rows[0].charges - rows[0].tax) / 12 -
+        inputs.monthlyInsurance -
+        inputs.deferralMonthlyPayment
+      : undefined
 
   const annualCashflow = yearRef.cfBeforeTax
   const monthlyCashflow = annualCashflow / 12
@@ -864,7 +1006,9 @@ export function calculateResults(values: SimulationFormValues): SimulationResult
 
   if (inputs.totalCost > 0) {
     // Rendement brut : définition usuelle = loyer annuel hors charges / coût total
-    grossYield = (inputs.monthlyRent * 12) / inputs.totalCost
+    grossYield =
+      (inputs.monthlyRent * 12 * Math.pow(1 + inputs.rentRevaluationRate, referenceYearIndex)) /
+      inputs.totalCost
     netYield = (yearRef.revenue - yearRef.charges) / inputs.totalCost
   }
   if (inputs.ownFunds > 0) {
@@ -889,9 +1033,7 @@ export function calculateResults(values: SimulationFormValues): SimulationResult
     monthlyCashflowAfterTax: annualCashflowAfterTax / 12,
     annualDepreciation: yearRef.depreciation,
     referenceYear: referenceYearIndex + 1,
-    deferralMonthlyCashflowAfterTax: yearDeferral
-      ? (yearDeferral.cfBeforeTax - yearDeferral.tax) / 12
-      : undefined,
+    deferralMonthlyCashflowAfterTax: deferralCashflow,
     microFoncierCapExceeded:
       inputs.taxRegime === 'micro_foncier' && inputs.monthlyRent * 12 > MICRO_FONCIER_CAP,
     microBicCapExceeded:
@@ -1009,11 +1151,11 @@ export function computeIRRByYearData(
 
   // Valeurs par défaut si le projet de revente n'est pas renseigné :
   // prix de revente = prix d'achat, durée de détention = durée du prêt
-  const resalePrice = toNumber(values.resalePrice ?? '0')
-  const resaleHoldingMonthsInput = toNumber(values.resaleHoldingMonths ?? '0')
-  const effectiveResalePrice = resalePrice > 0 ? resalePrice : inputs.purchasePrice
-  const effectiveResaleHoldingMonths =
-    resaleHoldingMonthsInput > 0 ? resaleHoldingMonthsInput : inputs.loanDurationMonths
+  const hasResale = hasResaleProject(values)
+  const effectiveResalePrice = hasResale ? toNumber(values.resalePrice) : inputs.purchasePrice
+  const effectiveResaleHoldingMonths = hasResale
+    ? toNumber(values.resaleHoldingMonths)
+    : inputs.loanDurationMonths
 
   const numYears = Math.max(1, Math.ceil(Math.max(1, effectiveResaleHoldingMonths) / 12))
   const rows = simulateYears(inputs, numYears)
@@ -1030,7 +1172,7 @@ export function computeIRRByYearData(
           initialInvestment: -inputs.ownFunds,
           annualCashflows: [],
           saleProceeds: effectiveResalePrice - sale.saleFees - sale.ira,
-          saleTax: sale.saleTax,
+          saleTax: sale.saleTax + sale.flatTax,
           loanBalance: sale.crd,
         }
       : undefined
@@ -1072,7 +1214,7 @@ export function computeYearlyChartData(
 
   const resaleHoldingMonths = Math.max(0, toNumber(values.resaleHoldingMonths ?? '0'))
   const resalePrice = toNumber(values.resalePrice ?? '0')
-  const hasResale = resalePrice > 0 && resaleHoldingMonths > 0
+  const hasResale = hasResaleProject(values)
   const numYears = hasResale
     ? Math.max(1, Math.ceil(resaleHoldingMonths / 12))
     : inputs.schedule.loanDurationYears
@@ -1091,15 +1233,7 @@ export function computeYearlyChartData(
     crdAtSale = sale.crd
     saleFees = sale.saleFees
     ira = sale.ira
-
-    // SCI IS + option retrait : PFU sur le boni de liquidation uniquement
-    // (le remboursement de l'apport n'est pas un dividende)
-    if (inputs.taxRegime === 'sci_is' && values.sciIsWithdrawFlatTax) {
-      const sumAnnualAccumulated = rows.reduce((s, r) => s + (r.cfBeforeTax - r.tax), 0)
-      const resaleNet = resalePrice - saleFees - ira - crdAtSale - saleTax
-      const totalAccumulated = sumAnnualAccumulated + resaleNet
-      flatTaxAmount = Math.max(0, totalAccumulated - inputs.ownFunds) * FLAT_TAX_RATE
-    }
+    flatTaxAmount = sale.flatTax
   }
 
   return rows.map((row, y) => {
@@ -1111,12 +1245,14 @@ export function computeYearlyChartData(
     const revenueWithResale = row.revenue + (isResaleYear ? resalePrice : 0)
 
     const breakdown: ChargesBreakdown = {
-      propertyTax: inputs.annualPropertyTax,
-      copro: inputs.annualNonRecoverableCharges + row.recoverablePaid,
+      propertyTax: inputs.annualPropertyTax * row.chargesFactor,
+      copro: inputs.annualNonRecoverableCharges * row.chargesFactor + row.recoverablePaid,
       management: row.managementCost,
-      maintenance: inputs.annualMaintenance,
-      insurance: inputs.annualInsurancePNO,
-      other: inputs.otherAnnualExpenses,
+      maintenance: inputs.annualMaintenance * row.chargesFactor,
+      insurance: inputs.annualInsurancePNO * row.chargesFactor,
+      other: inputs.otherAnnualExpenses * row.chargesFactor,
+      cfe: row.cfeCost,
+      accounting: row.accountingCost,
       loanAndInsurance: row.credit,
       depreciation: row.depreciationUsed,
       carryforwardUsed: row.carryforwardUsed,
@@ -1131,6 +1267,7 @@ export function computeYearlyChartData(
     }
     if (isResaleYear && saleFees > 0) breakdown.saleFees = saleFees
     if (isResaleYear && ira > 0) breakdown.ira = ira
+    if (crd > 0) breakdown.loanPayoff = crd
 
     return {
       year: `${row.year}`,
@@ -1148,6 +1285,8 @@ export type FlatTaxDetail = {
   resaleNet: number
   resalePrice: number
   crdAtResale: number
+  /** Frais de revente et indemnité de remboursement anticipé */
+  saleCosts: number
   corporateTaxOnGain: number
   totalAccumulated: number
   /** Apport remboursé en franchise d'impôt (le PFU ne frappe que le boni) */
@@ -1199,7 +1338,7 @@ export function computeYearlyTableData(
 
   const resaleHoldingMonths = Math.max(0, toNumber(values.resaleHoldingMonths ?? '0'))
   const resalePrice = toNumber(values.resalePrice ?? '0')
-  const hasResale = resalePrice > 0 && resaleHoldingMonths > 0
+  const hasResale = hasResaleProject(values)
   const numYears = hasResale
     ? Math.max(1, Math.ceil(resaleHoldingMonths / 12))
     : inputs.schedule.loanDurationYears
@@ -1211,6 +1350,7 @@ export function computeYearlyTableData(
   let crdAtSale = 0
   let saleFees = 0
   let ira = 0
+  let flatTaxAmount = 0
   let saleNetCashDelta = 0
   if (hasResale && resaleYearIndex >= 0) {
     const sale = computeSaleEvent(inputs, rows, resaleYearIndex, resalePrice)
@@ -1218,6 +1358,7 @@ export function computeYearlyTableData(
     crdAtSale = sale.crd
     saleFees = sale.saleFees
     ira = sale.ira
+    flatTaxAmount = sale.flatTax
     saleNetCashDelta = sale.netCashDelta
   }
 
@@ -1244,7 +1385,7 @@ export function computeYearlyTableData(
       deficitRemaining: row.deficitRemaining,
       depreciationReserve: row.depreciationReserve,
       cashDispo,
-      saleTax: isResaleYear ? saleTax : 0,
+      saleTax: isResaleYear ? saleTax + flatTaxAmount : 0,
       saleFees: isResaleYear ? saleFees : 0,
       ira: isResaleYear ? ira : 0,
       resalePrice: isResaleYear ? resalePrice : 0,
@@ -1253,13 +1394,7 @@ export function computeYearlyTableData(
 
   // SCI IS + option retrait : PFU sur le boni de liquidation uniquement
   // (l'apport initial est remboursé en franchise d'impôt)
-  if (
-    inputs.taxRegime === 'sci_is' &&
-    hasResale &&
-    values.sciIsWithdrawFlatTax &&
-    data.length > 0 &&
-    resaleYearIndex >= 0
-  ) {
+  if (inputs.withdrawFlatTax && hasResale && data.length > 0) {
     const annualAccumulated = data.map((row) => ({
       year: row.year,
       amount: row.cfBeforeTax - row.tax,
@@ -1272,18 +1407,14 @@ export function computeYearlyTableData(
     const resaleNet = resalePrice - saleFees - ira - crdAtSale - corporateTaxOnGain
     const totalAccumulated = sumAnnualAccumulated + resaleNet
     const ownFundsReturned = Math.min(inputs.ownFunds, Math.max(0, totalAccumulated))
-    const flatTaxAmount = Math.max(0, totalAccumulated - inputs.ownFunds) * FLAT_TAX_RATE
     const totalResaleTax = corporateTaxOnGain + flatTaxAmount
-
-    resaleRow.saleTax = totalResaleTax
-    resaleRow.cashDispo =
-      resaleRow.cfBeforeTax - resaleRow.tax - totalResaleTax + resalePrice - saleFees - ira - crdAtSale
 
     resaleRow.flatTaxDetail = {
       annualAccumulated,
       resaleNet,
       resalePrice,
       crdAtResale: crdAtSale,
+      saleCosts: saleFees + ira,
       corporateTaxOnGain,
       totalAccumulated,
       ownFundsReturned,
