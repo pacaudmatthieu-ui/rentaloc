@@ -134,7 +134,7 @@ export function ChartTooltipContent({
               <span>{currencyFormatter.format(b.flatTax)}</span>
             </div>
           )}
-          {b.saleTax != null && b.saleTax > 0 && (b.flatTax == null || b.flatTax === 0) && (
+          {b.saleTax != null && b.saleTax !== 0 && (b.flatTax == null || b.flatTax === 0) && (
             <div className="chart-tooltip-row">
               <span>{tooltipStrings.saleTax ?? 'Impôt revente'}</span>
               <span>{currencyFormatter.format(b.saleTax)}</span>

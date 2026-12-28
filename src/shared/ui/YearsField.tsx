@@ -10,6 +10,8 @@ interface YearsFieldProps {
   unit: string
   help?: string
   invalidMessage?: string
+  /** Durée maximale acceptée ; au-delà le champ est signalé */
+  maxYears?: number
 }
 
 function monthsToYearsDisplay(months: string): string {
@@ -23,7 +25,7 @@ function monthsToYearsDisplay(months: string): string {
  * Saisie d'une durée en ANNÉES (tout le monde pense « 20 ans », pas « 240 mois »)
  * avec conversion transparente vers le modèle stocké en mois.
  */
-export function YearsField({ label, months, onMonthsChange, unit, help, invalidMessage }: YearsFieldProps) {
+export function YearsField({ label, months, onMonthsChange, unit, help, invalidMessage, maxYears }: YearsFieldProps) {
   const [text, setText] = useState(() => monthsToYearsDisplay(months))
 
   // Resynchronise l'affichage si la valeur change de l'extérieur (import, chargement…)
@@ -43,6 +45,7 @@ export function YearsField({ label, months, onMonthsChange, unit, help, invalidM
       unit={unit}
       help={help}
       invalidMessage={invalidMessage}
+      outOfRange={maxYears !== undefined && toNumber(text) > maxYears}
       onChange={(e) => {
         const v = e.target.value
         setText(v)

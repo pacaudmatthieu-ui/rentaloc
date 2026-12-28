@@ -13,7 +13,7 @@ import { TaxComparisonPanel } from './sections/TaxComparisonPanel'
 import { INITIAL_VALUES } from '../model/types'
 import type { SimulationFormValues } from '../model/types'
 import { validateInvestissementData } from '../model/validation'
-import { saveRentalSimulation, loadCurrentSimulationComparisonId, saveCurrentSimulationComparisonId } from '../../../shared/utils/storage'
+import { saveRentalSimulation, loadCurrentSimulationComparisonId } from '../../../shared/utils/storage'
 import { useComparisonStore } from '../../../shared/stores/useComparisonStore'
 import {
   calculateResults,
@@ -25,7 +25,7 @@ import {
   resolveSocialChargesRate,
 } from '../lib/calculations'
 import { MICRO_BIC_CAP, MICRO_FONCIER_CAP } from '../../../entities/finance/fiscal'
-import { DEFAULT_BUILDING_RATE_PERCENT, DEFAULT_LOAN_MONTHS } from '../lib/constants'
+import { DEFAULT_BUILDING_RATE_PERCENT, DEFAULT_LOAN_MONTHS, MAX_DURATION_MONTHS } from '../lib/constants'
 
 /** Structure par défaut : Ligne 1: Acquisition | Résultat | Ligne 2: Financement | Revenus | Charge | Ligne 3: Fiscalité | Projet revente | Ligne 4: Cash flow | Ligne 5: Détail | Ligne 6: Évolution crédit */
 const RENTAL_DEFAULT_ORDER = [
@@ -73,6 +73,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
   const addToComparison = useComparisonStore((s) => s.addToComparison)
   const updateSimulationData = useComparisonStore((s) => s.updateSimulationData)
   const isInComparisonCheck = useComparisonStore((s) => s.isInComparison)
+  const detachCurrentSimulation = useComparisonStore((s) => s.detachCurrentSimulation)
   const [comparisonButtonState, setComparisonButtonState] = useState<'idle' | 'success' | 'error'>('idle')
   const [comparisonError, setComparisonError] = useState<string | null>(null)
 
@@ -184,7 +185,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
   // Charger un autre projet le détache de la simulation ouverte depuis la
   // comparaison, sinon il l'écraserait
   const replaceSimulation = (next: SimulationFormValues) => {
-    saveCurrentSimulationComparisonId(null)
+    detachCurrentSimulation()
     setValues(next)
   }
 
@@ -424,6 +425,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
             <FormField label={strings.interestRate} value={values.interestRate} onChange={handleChange('interestRate')} unit={strings.unitPercent} help={strings.helpInterestRate} invalidMessage={inv} />
             <FormField label={strings.insuranceRate} value={values.insuranceRate} onChange={handleChange('insuranceRate')} unit={strings.unitPercent} help={strings.helpInsuranceRate} invalidMessage={inv} />
             <YearsField
+              maxYears={MAX_DURATION_MONTHS / 12}
               label={strings.loanDurationYears}
               months={values.loanDurationMonths}
               onMonthsChange={(m) => setValues((prev) => ({ ...prev, loanDurationMonths: m }))}
@@ -500,6 +502,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
         content: (
           <div className="form-card-body">
             <YearsField
+              maxYears={MAX_DURATION_MONTHS / 12}
               label={strings.resaleHoldingYears}
               months={values.resaleHoldingMonths}
               onMonthsChange={(m) => setValues((prev) => ({ ...prev, resaleHoldingMonths: m }))}
@@ -895,6 +898,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
             <FormField label={strings.ownFunds} value={values.ownFunds} onChange={handleChange('ownFunds')} unit={strings.unitEuro} help={strings.helpOwnFunds} invalidMessage={inv} />
             <div className="two-col">
               <YearsField
+                maxYears={MAX_DURATION_MONTHS / 12}
                 label={strings.loanDurationYears}
                 months={values.loanDurationMonths}
                 onMonthsChange={(m) => setValues((prev) => ({ ...prev, loanDurationMonths: m }))}

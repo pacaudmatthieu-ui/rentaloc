@@ -39,3 +39,15 @@
 .mb-extra-charge-row input[aria-invalid='true'] {
   border-color: var(--negative);
 }
+
+/* Sur téléphone, le tableau de TVA dépassait de sa carte */
+@media (max-width: 640px) {
+  .mb-taxation-table .mb-vat-table {
+    font-size: 0.75rem;
+  }
+
+  .mb-taxation-table .mb-vat-table th,
+  .mb-taxation-table .mb-vat-table td {
+    padding: 0.45rem 0.3rem;
+  }
+}

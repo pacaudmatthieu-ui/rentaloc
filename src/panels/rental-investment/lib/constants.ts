@@ -1,6 +1,8 @@
 export const LAND_PERCENT = 0.2
 /** Durée retenue tant que le champ est vide (pendant la saisie) */
 export const DEFAULT_LOAN_MONTHS = 240
+/** 50 ans : au-delà c'est une faute de frappe (« 2035 »), et le calcul bloquerait l'écran */
+export const MAX_DURATION_MONTHS = 600
 export const FURNITURE_DEPRECIATION_RATE = 0.1
 /** Taux moyen du bâti en LMNP réel et SCI IS (amortissement par composants) quand l'utilisateur n'en saisit pas */
 export const DEFAULT_BUILDING_RATE_PERCENT = 3.5

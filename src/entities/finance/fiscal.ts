@@ -62,17 +62,6 @@ export function computeIS(taxable: number): number {
 }
 
 /**
- * IS marginal dû sur un gain exceptionnel (ex. plus-value de cession) qui s'ajoute
- * au résultat courant de l'exercice. La tranche à 15 % ne peut être consommée
- * qu'une seule fois par exercice : on calcule donc IS(total) − IS(courant).
- */
-export function computeMarginalIS(currentTaxable: number, additionalGain: number): number {
-  if (additionalGain <= 0) return 0
-  const base = Math.max(0, currentTaxable)
-  return computeIS(base + additionalGain) - computeIS(base)
-}
-
-/**
  * Surtaxe sur les plus-values immobilières imposables supérieures à 50 000 €
  * (art. 1609 nonies G du CGI), avec les mécanismes de lissage légaux.
  * S'applique à la PV nette imposable à l'IR (après abattements pour durée de détention).

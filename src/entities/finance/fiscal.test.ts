@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   computeIS,
-  computeMarginalIS,
   computePVParticuliers,
   computeSurtaxePV,
 } from './fiscal'
@@ -17,21 +16,6 @@ describe('computeIS — barème IS 15 % / 25 %', () => {
   it('retourne 0 pour un résultat négatif ou nul', () => {
     expect(computeIS(0)).toBe(0)
     expect(computeIS(-5000)).toBe(0)
-  })
-})
-
-describe('computeMarginalIS — la tranche à 15 % ne se consomme qu’une fois par exercice', () => {
-  it('taxe le gain au taux marginal quand le résultat courant a épuisé la tranche réduite', () => {
-    // Résultat courant 42 500 € (tranche 15 % épuisée) + gain 10 000 € → gain taxé à 25 %
-    expect(computeMarginalIS(42500, 10000)).toBeCloseTo(2500, 2)
-  })
-  it('laisse le gain profiter du reliquat de tranche à 15 %', () => {
-    // Résultat courant 20 000 € → il reste 22 500 € de tranche 15 %
-    // Gain 30 000 € → 22 500 × 15 % + 7 500 × 25 % = 3 375 + 1 875
-    expect(computeMarginalIS(20000, 30000)).toBeCloseTo(5250, 2)
-  })
-  it('retourne 0 sans gain', () => {
-    expect(computeMarginalIS(50000, 0)).toBe(0)
   })
 })
 

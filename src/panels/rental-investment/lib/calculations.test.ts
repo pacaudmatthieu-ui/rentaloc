@@ -818,4 +818,57 @@ describe('audit du 28/12/2026 — erreurs corrigées', () => {
       expect(somme('depreciationUsed')).toBeLessThanOrEqual(somme('depreciation') + 0.01)
     }
   })
+
+  // --- Seconde relecture indépendante ---
+
+  it("LMNP 2027 : après 10 ans, le mobilier n'absorbe plus l'amortissement du bâti", () => {
+    const v = makeValues({
+      purchasePrice: '200000', notaryFeesOverride: '16000', ownFunds: '236000', furnitureBudget: '20000', monthlyRent: '250',
+      buildingDepreciationPercent: '2,5', taxRegime: 'lmnp_reel_2027', resalePrice: '350000', resaleHoldingMonths: '192',
+    })
+    const rows = computeYearlyTableData(v)
+    // Loyers 3 000 €/an ; amortissement disponible : bâti 4 320 + mobilier 2 000 pendant 10 ans, puis bâti seul
+    const bati = 10 * 3000 * (4320 / 6320) + 6 * 3000
+    const gain = 350000 - (200000 + 16000 + 30000 - bati)
+    const ir = gain * (1 - 0.06 * 11)
+    const surtaxe = ir > 50000 ? NaN : 0
+    expect(last(rows).saleTax).toBeCloseTo(ir * 0.19 + gain * (1 - 0.0165 * 11) * 0.172 + surtaxe, 2)
+  })
+
+  it('travaux déduits avec un prêt de 12 mois : synthèse sur l’année 2', () => {
+    const r = calculateResults(makeValues({ renovationBudget: '40000', ownFunds: '100000', loanDurationMonths: '12', monthlyRent: '900', taxRegime: 'reel_foncier' }))
+    expect(r.referenceYear).toBe(2)
+    expect(r.annualTax).toBeGreaterThanOrEqual(0)
+  })
+
+  it('un déficit foncier de plus de 10 ans disparaît de la colonne « déficit restant »', () => {
+    const rows = computeYearlyTableData(makeValues({ renovationBudget: '60000', ownFunds: '160000', monthlyRent: '100', annualPropertyTax: '1200', loanDurationMonths: '180', taxRegime: 'reel_foncier' }))
+    // Année 1 : 60 000 de déficit − 10 700 imputés sur le revenu global
+    expect(rows[0].deficitRemaining).toBeCloseTo(49300, 4)
+    expect(rows[10].deficitRemaining).toBeCloseTo(49300, 4)
+    expect(rows[11].deficitRemaining).toBeCloseTo(0, 4)
+  })
+
+  it("bailleur privé : la base affichée ne retire que l'amortissement réellement déduit", () => {
+    const rows = computeYearlyTableData(makeValues({ purchasePrice: '200000', ownFunds: '200000', monthlyRent: '200', taxRegime: 'bailleur_prive' }))
+    expect(rows[0].taxBase).toBeCloseTo(0, 6)
+    expect(rows[0].tax).toBeCloseTo(0, 6)
+  })
+
+  it("SCI IS : une revente à perte réduit l'IS de l'année", () => {
+    const rows = computeYearlyTableData(makeValues({ ...comptant, taxRegime: 'sci_is', resalePrice: '150000' }))
+    // VNC 216 000 − 60 480 = 155 520 ; perte 5 520 ; résultat courant 18 000 − 6 048 = 11 952
+    expect(last(rows).saleTax).toBeCloseTo(-5520 * 0.15, 4)
+  })
+
+  it('durée absurde (« 2035 » ans) : calcul plafonné à 50 ans', () => {
+    const v = makeValues({ resalePrice: '120000', monthlyRent: '700' })
+    expect(computeYearlyTableData({ ...v, resaleHoldingMonths: '24420' })).toHaveLength(50)
+  })
+
+  it('« 1.200,50 » et « 1,200.50 » valent 1 200,50', () => {
+    const loyer = (monthlyRent: string) => calculateResults(makeValues({ monthlyRent })).annualRentEffective
+    expect(loyer('1.200,50')).toBeCloseTo(14406, 6)
+    expect(loyer('1,200.50')).toBeCloseTo(14406, 6)
+  })
 })
