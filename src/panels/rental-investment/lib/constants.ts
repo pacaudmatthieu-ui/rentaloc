@@ -1,6 +1,8 @@
 export const LAND_PERCENT = 0.2
 export const BUILDING_DEPRECIATION_RATE = 0.025
 export const FURNITURE_DEPRECIATION_RATE = 0.1
+/** Taux moyen du bâti en LMNP réel (amortissement par composants) quand l'utilisateur n'en saisit pas */
+export const LMNP_DEFAULT_BUILDING_RATE_PERCENT = 3.5
 export const BAILLEUR_PRIVE_BUILDING_RATE = 0.03
 export const BAILLEUR_PRIVE_TAX_CAP_EUR = 8000
 

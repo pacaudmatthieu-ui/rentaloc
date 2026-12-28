@@ -47,6 +47,8 @@ export type SimulationFormValues = {
   annualCFE?: string
   /** Frais de comptabilité annuels (LMNP réel, SCI IS) */
   annualAccountingFees?: string
+  /** Taux d'amortissement annuel du bâti en LMNP réel (%), vide = taux par défaut */
+  buildingDepreciationPercent?: string
   /** Surface habitable (m²) — sert à estimer le budget travaux, hors calculs financiers */
   surfaceM2?: string
 }
@@ -115,5 +117,6 @@ export const INITIAL_VALUES: SimulationFormValues = {
   resaleFeesPercent: '',
   annualCFE: '',
   annualAccountingFees: '',
+  buildingDepreciationPercent: '',
   surfaceM2: '',
 }

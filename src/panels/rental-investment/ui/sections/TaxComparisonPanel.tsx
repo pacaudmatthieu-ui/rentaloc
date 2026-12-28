@@ -1,7 +1,6 @@
 import { useMemo } from 'react'
 import type { SimulationFormValues } from '../../model/types'
-import { calculateResults, computeYearlyTableData } from '../../lib/calculations'
-import type { SimulationResults } from '../../model/types'
+import { computeYearlyTableData } from '../../lib/calculations'
 import { MICRO_FONCIER_CAP, MICRO_BIC_CAP } from '../../../../entities/finance/fiscal'
 
 interface TaxComparisonPanelProps {
@@ -18,7 +17,10 @@ type RegimeInfo = {
 }
 
 type RegimeComputed = {
-  year1: SimulationResults
+  /** Moyenne annuelle de l'impôt sur les loyers (hors impôt de revente) */
+  averageTax: number
+  /** Cash-flow mensuel moyen après impôts (hors revente) */
+  averageMonthlyCashflow: number
   /** Impôts cumulés sur toute la durée (détention si revente renseignée, sinon durée du prêt) */
   cumulativeTax: number
   /** Cash disponible cumulé après impôts sur toute la durée (revente incluse) */
@@ -95,11 +97,14 @@ export function TaxComparisonPanel({
           ...values,
           taxRegime: r.key as SimulationFormValues['taxRegime'],
         }
-        const year1 = calculateResults(regimeValues)
         const rows = computeYearlyTableData(regimeValues)
         const cumulativeTax = rows.reduce((s, row) => s + row.tax + row.saleTax, 0)
         const cumulativeCash = rows.reduce((s, row) => s + row.cashDispo, 0)
-        map[r.key] = { year1, cumulativeTax, cumulativeCash, years: rows.length }
+        const years = Math.max(1, rows.length)
+        const averageTax = rows.reduce((s, row) => s + row.tax, 0) / years
+        const averageMonthlyCashflow =
+          rows.reduce((s, row) => s + row.cfBeforeTax - row.tax, 0) / years / 12
+        map[r.key] = { averageTax, averageMonthlyCashflow, cumulativeTax, cumulativeCash, years: rows.length }
       } catch {
         map[r.key] = null
       }
@@ -136,8 +141,8 @@ export function TaxComparisonPanel({
         <thead>
           <tr>
             <th>{strings.taxRegimeLabel}</th>
-            <th>{strings.estimatedAnnualTax}</th>
-            <th>{strings.monthlyCashflowAfterTax}</th>
+            <th>{strings.taxAverageAnnual}</th>
+            <th>{strings.taxAverageCashflow}</th>
             <th>{strings.taxCumulativeTax}</th>
             <th>{strings.taxCumulativeCash}</th>
           </tr>
@@ -154,10 +159,10 @@ export function TaxComparisonPanel({
                   {isBest && <span className="tax-comparison-badge">{strings.bestScenario}</span>}
                 </td>
                 <td className="tax-comparison-value">
-                  {currencyFormatter.format(res.year1.annualTax)}
+                  {currencyFormatter.format(res.averageTax)}
                 </td>
-                <td className={`tax-comparison-value ${res.year1.monthlyCashflowAfterTax >= 0 ? 'tax-comparison-positive' : 'tax-comparison-negative'}`}>
-                  {currencyFormatter.format(res.year1.monthlyCashflowAfterTax)}
+                <td className={`tax-comparison-value ${res.averageMonthlyCashflow >= 0 ? 'tax-comparison-positive' : 'tax-comparison-negative'}`}>
+                  {currencyFormatter.format(res.averageMonthlyCashflow)}
                 </td>
                 <td className="tax-comparison-value">
                   {currencyFormatter.format(res.cumulativeTax)}

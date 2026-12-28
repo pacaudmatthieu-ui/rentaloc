@@ -6,6 +6,7 @@ import {
   FURNITURE_DEPRECIATION_RATE,
   BAILLEUR_PRIVE_BUILDING_RATE,
   BAILLEUR_PRIVE_TAX_CAP_EUR,
+  LMNP_DEFAULT_BUILDING_RATE_PERCENT,
   LMNP_2027_BUILDING_RATE_CAP,
   LMNP_2027_BUILDING_CAP_EUR,
 } from './constants'
@@ -36,8 +37,15 @@ function getNotaryFees(purchasePrice: number, reducedNotaryFees?: boolean, notar
   return purchasePrice * (reducedNotaryFees ? 0.03 : 0.08)
 }
 
+/** Part amortie l'année donnée, en linéaire : s'arrête une fois 100 % de la valeur amortie */
+function linearShare(rate: number, yearIndex: number): number {
+  return Math.max(0, Math.min(rate, 1 - rate * yearIndex))
+}
+
 /**
  * Amortissements comptables de l'année (bâti + mobilier).
+ * `total` est l'amortissement calculé ; `deductible` est ce que la loi permet de
+ * déduire (inférieur au calculé seulement en LMNP réel règles 2027).
  * NB : les frais d'acquisition passés en charges l'année 1 (option LMNP réel / SCI IS)
  * ne sont PAS des amortissements — ils sont retournés à part (`acquisitionFees`)
  * et traités comme des charges déductibles par le moteur fiscal.
@@ -51,7 +59,8 @@ export function computeDepreciationForYear(
   taxRegime: TaxRegime,
   yearIndex: number,
   feesAmortizeYear1: boolean,
-): { building: number; furniture: number; acquisitionFees: number; total: number } {
+  lmnpBuildingRate: number = LMNP_DEFAULT_BUILDING_RATE_PERCENT / 100,
+): { building: number; furniture: number; acquisitionFees: number; total: number; deductible: number } {
   const buildingBaseFull =
     (purchasePrice + notaryFees + agencyFees + renovationBudget) *
     (1 - LAND_PERCENT)
@@ -59,6 +68,7 @@ export function computeDepreciationForYear(
     (purchasePrice + renovationBudget) * (1 - LAND_PERCENT)
 
   let building = 0
+  let deductibleBuilding: number | null = null
   let furniture = 0
   let acquisitionFees = 0
 
@@ -70,19 +80,20 @@ export function computeDepreciationForYear(
     case 'lmnp_reel_2027':
     case 'sci_is': {
       const buildingBase = useFeesYear1 ? buildingBaseWithoutFees : buildingBaseFull
-      building = buildingBase * BUILDING_DEPRECIATION_RATE
+      const buildingRate = isLmnpReel(taxRegime) ? lmnpBuildingRate : BUILDING_DEPRECIATION_RATE
+      building = buildingBase * linearShare(buildingRate, yearIndex)
       if (taxRegime === 'lmnp_reel_2027') {
         // LF 2027 : amortissement de l'immeuble déductible dans la limite de
         // 2,5 %/an de la base hors terrain ET de 10 000 €/an par foyer.
         // Le mobilier n'est pas visé par le texte (« l'amortissement de ces
         // locaux ») : il reste amorti normalement.
-        building = Math.min(
+        deductibleBuilding = Math.min(
           building,
           buildingBase * LMNP_2027_BUILDING_RATE_CAP,
           LMNP_2027_BUILDING_CAP_EUR,
         )
       }
-      furniture = furnitureBudget * FURNITURE_DEPRECIATION_RATE
+      furniture = furnitureBudget * linearShare(FURNITURE_DEPRECIATION_RATE, yearIndex)
       if (useFeesYear1 && yearIndex === 0) {
         acquisitionFees = notaryFees + agencyFees
       }
@@ -104,6 +115,7 @@ export function computeDepreciationForYear(
     furniture,
     acquisitionFees,
     total: building + furniture,
+    deductible: (deductibleBuilding ?? building) + furniture,
   }
 }
 
@@ -260,6 +272,8 @@ type EngineInputs = {
   annualCFE: number
   /** Frais de comptabilité annuels (LMNP réel, SCI IS) */
   annualAccountingFees: number
+  /** Taux d'amortissement du bâti en LMNP réel (fraction) */
+  lmnpBuildingRate: number
 }
 
 function parseInputs(values: SimulationFormValues): EngineInputs {
@@ -333,6 +347,13 @@ function parseInputs(values: SimulationFormValues): EngineInputs {
     resaleFeesRate: toNumber(values.resaleFeesPercent ?? '') / 100,
     annualCFE: toNumber(values.annualCFE ?? ''),
     annualAccountingFees: toNumber(values.annualAccountingFees ?? ''),
+    lmnpBuildingRate:
+      Math.max(
+        0,
+        (values.buildingDepreciationPercent ?? '').trim() === ''
+          ? LMNP_DEFAULT_BUILDING_RATE_PERCENT
+          : toNumber(values.buildingDepreciationPercent ?? ''),
+      ) / 100,
   }
 }
 
@@ -397,7 +418,7 @@ type FiscalYearInput = {
   /** Frais de notaire + agence passés en charges l'année 1 (option LMNP réel / SCI IS) */
   acquisitionFeesExpensed: number
   insuranceCost: number
-  depreciation: { building: number; furniture: number; total: number }
+  depreciation: { building: number; furniture: number; total: number; deductible: number }
 }
 
 type FiscalYearResult = {
@@ -493,7 +514,7 @@ function applyFiscalYear(
         result.taxable = 0
         result.tax = 0
       } else {
-        const depreciationUsed = Math.min(input.depreciation.total, resultBeforeDepreciation)
+        const depreciationUsed = Math.min(input.depreciation.deductible, resultBeforeDepreciation)
         state.amortizationDeducted += depreciationUsed
         result.depreciationUsed = depreciationUsed
         result.base = resultBeforeDepreciation - depreciationUsed
@@ -615,6 +636,8 @@ type EngineYearRow = {
   crd: number
   insuranceCost: number
   depreciation: number
+  depreciationUsed: number
+  depreciationLost: number
   cfBeforeTax: number
   base: number
   taxable: number
@@ -684,6 +707,7 @@ function simulateYears(inputs: EngineInputs, numYears: number): EngineYearRow[] 
       inputs.taxRegime,
       y,
       inputs.feesAmortizeYear1,
+      inputs.lmnpBuildingRate,
     )
 
     const fiscal = applyFiscalYear(
@@ -718,6 +742,11 @@ function simulateYears(inputs: EngineInputs, numYears: number): EngineYearRow[] 
       crd: inputs.schedule.balanceEndOfYear[y] ?? 0,
       insuranceCost,
       depreciation: depreciation.total,
+      depreciationUsed: fiscal.depreciationUsed,
+      depreciationLost:
+        inputs.taxRegime === 'lmnp_reel_2027'
+          ? Math.max(0, depreciation.total - fiscal.depreciationUsed)
+          : 0,
       cfBeforeTax,
       base: fiscal.base,
       taxable: fiscal.taxable,
@@ -1091,7 +1120,7 @@ export function computeYearlyChartData(
       insurance: inputs.annualInsurancePNO,
       other: inputs.otherAnnualExpenses,
       loanAndInsurance: row.credit,
-      depreciation: row.depreciation,
+      depreciation: row.depreciationUsed,
       carryforwardUsed: row.carryforwardUsed,
       tax: row.tax,
     }
@@ -1139,7 +1168,12 @@ export type YearlyTableRow = {
   rent: number
   charges: number
   cfBeforeTax: number
+  /** Amortissement calculé de l'année (avant toute limite) */
   depreciation: number
+  /** Amortissement réellement déduit (réserve consommée comprise) */
+  depreciationUsed: number
+  /** Amortissement définitivement perdu — LMNP réel règles 2027 */
+  depreciationLost: number
   taxBase: number
   tax: number
   carryforwardUsed: number
@@ -1203,6 +1237,8 @@ export function computeYearlyTableData(
       charges: row.charges,
       cfBeforeTax: row.cfBeforeTax,
       depreciation: row.depreciation,
+      depreciationUsed: row.depreciationUsed,
+      depreciationLost: row.depreciationLost,
       taxBase: row.base,
       tax: row.tax,
       carryforwardUsed: row.carryforwardUsed,

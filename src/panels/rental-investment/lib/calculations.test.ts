@@ -49,6 +49,7 @@ function makeValues(overrides: Partial<SimulationFormValues>): SimulationFormVal
     resaleFeesPercent: '0',
     annualCFE: '0',
     annualAccountingFees: '0',
+    buildingDepreciationPercent: '2,5',
     ...overrides,
   }
 }
@@ -560,7 +561,7 @@ describe('LMNP réel — règles 2027 (LF 2027, art. 7)', () => {
     const actuel = computeYearlyTableData(makeValues({ ...base, purchasePrice: '600000', taxRegime: 'lmnp_reel' }))
     const r2027 = computeYearlyTableData(makeValues({ ...base, purchasePrice: '600000', taxRegime: 'lmnp_reel_2027' }))
     expect(actuel[0].depreciation).toBeCloseTo(12000, 0)
-    expect(r2027[0].depreciation).toBeCloseTo(10000, 0)
+    expect(r2027[0].depreciationUsed).toBeCloseTo(10000, 0)
     // Même loyers, même charges → l'impôt 2027 est plus élevé
     expect(r2027[0].tax).toBeGreaterThan(actuel[0].tax)
   })
@@ -596,5 +597,44 @@ describe('LMNP réel — règles 2027 (LF 2027, art. 7)', () => {
     )
     expect(r[0].charges).toBeCloseTo(500, 2)
     expect(r[1].charges).toBeCloseTo(850, 2)
+  })
+})
+
+describe("taux d'amortissement du bâti (LMNP réel)", () => {
+  const base = {
+    purchasePrice: '180000',
+    ownFunds: '180000',
+    monthlyRent: '1000',
+    feesAmortizeYear1: false,
+  }
+
+  it('vide ou absent = 3,5 % en LMNP réel ; la SCI IS reste à 2,5 %', () => {
+    const premier = (v: Partial<SimulationFormValues>) => computeYearlyTableData(makeValues({ ...base, ...v }))[0]
+    expect(premier({ taxRegime: 'lmnp_reel', buildingDepreciationPercent: '' }).depreciation).toBeCloseTo(144000 * 0.035, 4)
+    expect(premier({ taxRegime: 'lmnp_reel', buildingDepreciationPercent: undefined }).depreciation).toBeCloseTo(144000 * 0.035, 4)
+    expect(premier({ taxRegime: 'lmnp_reel', buildingDepreciationPercent: '4' }).depreciation).toBeCloseTo(144000 * 0.04, 4)
+    expect(premier({ taxRegime: 'lmnp_reel', buildingDepreciationPercent: '0' }).depreciation).toBe(0)
+    expect(premier({ taxRegime: 'sci_is', buildingDepreciationPercent: '4' }).depreciation).toBeCloseTo(144000 * 0.025, 4)
+  })
+
+  it('exemple publié (180 k€, 4 %, résultat 5 000 €) : 5 000 € déduits et 760 € reportés, contre 3 600 € déduits et 2 160 € perdus en 2027', () => {
+    const v = { ...base, monthlyRent: '700', otherAnnualExpenses: '3400', buildingDepreciationPercent: '4' }
+    const actuel = computeYearlyTableData(makeValues({ ...v, taxRegime: 'lmnp_reel' }))[0]
+    const r2027 = computeYearlyTableData(makeValues({ ...v, taxRegime: 'lmnp_reel_2027' }))[0]
+    expect(actuel.depreciationUsed).toBeCloseTo(5000, 4)
+    expect(actuel.depreciationReserve).toBeCloseTo(760, 4)
+    expect(actuel.tax).toBeCloseTo(0, 4)
+    expect(r2027.depreciationUsed).toBeCloseTo(3600, 4)
+    expect(r2027.depreciationLost).toBeCloseTo(2160, 4)
+    expect(r2027.taxBase).toBeCloseTo(1400, 4)
+  })
+
+  it("s'arrête à 100 % de la valeur : mobilier après 10 ans, bâti après 1/taux", () => {
+    const rows = computeYearlyTableData(
+      makeValues({ ...base, furnitureBudget: '10000', ownFunds: '190000', taxRegime: 'lmnp_reel', buildingDepreciationPercent: '10', loanDurationMonths: '180' }),
+    )
+    expect(rows[9].depreciation).toBeCloseTo(14400 + 1000, 4)
+    expect(rows[10].depreciation).toBeCloseTo(0, 4)
+    expect(rows.reduce((s, r) => s + r.depreciation, 0)).toBeCloseTo(144000 + 10000, 4)
   })
 })

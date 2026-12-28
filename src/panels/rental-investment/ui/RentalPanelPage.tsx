@@ -22,6 +22,7 @@ import {
   computeYearlyChartData,
   computeYearlyTableData,
 } from '../lib/calculations'
+import { LMNP_DEFAULT_BUILDING_RATE_PERCENT } from '../lib/constants'
 
 /** Structure par défaut : Ligne 1: Acquisition | Résultat | Ligne 2: Financement | Revenus | Charge | Ligne 3: Fiscalité | Projet revente | Ligne 4: Cash flow | Ligne 5: Détail | Ligne 6: Évolution crédit */
 const RENTAL_DEFAULT_ORDER = [
@@ -572,6 +573,16 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
             <FormField label={strings.marginalTaxRate} value={values.marginalTaxRate} onChange={handleChange('marginalTaxRate')} unit={strings.unitPercent} help={strings.helpTmi} invalidMessage={inv} />
             <FormField label={strings.socialChargesRate} value={values.socialChargesRate} onChange={handleChange('socialChargesRate')} unit={strings.unitPercent} help={strings.helpSocialCharges} invalidMessage={inv} />
             <FormField label={strings.corporateTaxRate} value={values.corporateTaxRate} onChange={handleChange('corporateTaxRate')} unit={strings.unitPercent} help={strings.helpCorporateTax} invalidMessage={inv} />
+            {(values.taxRegime === 'lmnp_reel' || values.taxRegime === 'lmnp_reel_2027') && (
+              <div>
+                <FormField label={strings.buildingDepreciationPercent} value={values.buildingDepreciationPercent ?? ''} onChange={handleChange('buildingDepreciationPercent')} unit={strings.unitPercent} help={strings.helpBuildingDepreciation} invalidMessage={inv} />
+                {!values.buildingDepreciationPercent && (
+                  <span className="form-field-hint">
+                    {`auto : ${percentFormatter.format(LMNP_DEFAULT_BUILDING_RATE_PERCENT / 100)}`}
+                  </span>
+                )}
+              </div>
+            )}
             {(values.taxRegime === 'lmnp_reel' || values.taxRegime === 'lmnp_reel_2027' || values.taxRegime === 'sci_is') && (
               <label className="form-field form-field-checkbox">
                 <input type="checkbox" checked={values.feesAmortizeYear1} onChange={handleFeesAmortizeYear1Change} />
@@ -737,11 +748,16 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
                     <th>{strings.tableCharges}</th>
                     <th>{strings.tableCF}<HelpTip text={strings.helpCfBeforeTax} /></th>
                     <th>{strings.tableDepreciation}<HelpTip text={strings.helpDepreciation} /></th>
+                    <th>{strings.tableDepreciationUsed}<HelpTip text={strings.helpDepreciationUsed} /></th>
                     <th>{strings.tableTaxBase}<HelpTip text={strings.helpTaxBase} /></th>
                     <th>{strings.tableTax}</th>
                     <th>{strings.tableCarryforward}<HelpTip text={strings.helpCarryforwardUsed} /></th>
                     <th>{strings.tableDeficitRemaining}<HelpTip text={strings.helpDeficitRemaining} /></th>
-                    <th>{strings.tableDepreciationReserve}<HelpTip text={strings.helpDepreciationReserve} /></th>
+                    {values.taxRegime === 'lmnp_reel_2027' ? (
+                      <th>{strings.tableDepreciationLost}<HelpTip text={strings.helpDepreciationLost} /></th>
+                    ) : (
+                      <th>{strings.tableDepreciationReserve}<HelpTip text={strings.helpDepreciationReserve} /></th>
+                    )}
                     <th>{strings.tableResalePrice}</th>
                     <th>{strings.tableCashDispo}<HelpTip text={strings.helpCashDispo} /></th>
                     <th>{strings.tableSaleTax}<HelpTip text={strings.helpSaleTaxCol} /></th>
@@ -759,11 +775,12 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
                       <td className="yearly-table-num">{currencyFormatter.format(row.charges)}</td>
                       <td className={`yearly-table-num ${row.cfBeforeTax < 0 ? 'yearly-table-neg' : ''}`}>{currencyFormatter.format(row.cfBeforeTax)}</td>
                       <td className="yearly-table-num">{currencyFormatter.format(row.depreciation)}</td>
+                      <td className="yearly-table-num">{currencyFormatter.format(row.depreciationUsed)}</td>
                       <td className="yearly-table-num">{currencyFormatter.format(row.taxBase)}</td>
                       <td className={`yearly-table-num ${row.tax < 0 ? 'yearly-table-pos' : ''}`}>{currencyFormatter.format(row.tax)}</td>
                       <td className="yearly-table-num">{currencyFormatter.format(row.carryforwardUsed)}</td>
                       <td className="yearly-table-num">{currencyFormatter.format(row.deficitRemaining)}</td>
-                      <td className="yearly-table-num">{currencyFormatter.format(row.depreciationReserve)}</td>
+                      <td className="yearly-table-num">{currencyFormatter.format(values.taxRegime === 'lmnp_reel_2027' ? row.depreciationLost : row.depreciationReserve)}</td>
                       <td className="yearly-table-num">{row.resalePrice > 0 ? currencyFormatter.format(row.resalePrice) : '–'}</td>
                       <td className={`yearly-table-num ${row.cashDispo < 0 ? 'yearly-table-neg' : 'yearly-table-pos'}`}>{currencyFormatter.format(row.cashDispo)}</td>
                       <td className="yearly-table-num">{currencyFormatter.format(row.saleTax)}</td>
