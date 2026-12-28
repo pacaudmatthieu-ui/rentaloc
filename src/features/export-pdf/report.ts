@@ -14,7 +14,7 @@ function esc(s: string): string {
 }
 
 const S = {
-  page: 'font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a2620;background:#ffffff;padding:8px 6px;width:190mm;',
+  page: 'font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a2620;background:#ffffff;padding:8px 6px;width:190mm;box-sizing:border-box;',
   header: 'display:flex;align-items:center;gap:12px;border-bottom:3px solid #324344;padding-bottom:12px;margin-bottom:16px;',
   logo: 'width:44px;height:44px;border-radius:12px;background:#324344;color:#ffffff;font-weight:800;font-size:18px;display:flex;align-items:center;justify-content:center;',
   title: 'font-size:20px;font-weight:800;margin:0;color:#3F5354;',
@@ -218,6 +218,8 @@ export async function exportReport(element: HTMLElement, filename: string): Prom
   host.style.position = 'fixed'
   host.style.left = '-10000px'
   host.style.top = '0'
+  // Le PDF est rendu hors de .rentaloc-app : il ne reçoit pas le box-sizing de l'application
+  for (const el of element.querySelectorAll<HTMLElement>('*')) el.style.boxSizing = 'border-box'
   host.appendChild(element)
   document.body.appendChild(host)
   try {
