@@ -77,8 +77,8 @@ function App() {
   }
 
   // Track initial values for each simulation type
-  const [rentalInitialValues, setRentalInitialValues] = useState<SimulationFormValues | null>(null)
-  const [propertyFlippingInitialValues, setPropertyFlippingInitialValues] = useState<MarchandDeBiensValues | null>(null)
+  const [rentalInitialValues, setRentalInitialValues] = useState<SimulationFormValues | null>(() => loadRentalSimulation<SimulationFormValues>())
+  const [propertyFlippingInitialValues, setPropertyFlippingInitialValues] = useState<MarchandDeBiensValues | null>(() => loadPropertyFlippingSimulation<MarchandDeBiensValues>())
 
   // Refs to access current values from child components
   const rentalValuesRef = useRef<SimulationFormValues | null>(null)
@@ -101,17 +101,17 @@ function App() {
     }
   }, [])
 
-  // Load saved data when switching sections
-  useEffect(() => {
-    if (appSection === 'investissement_locatif') {
-      const saved = loadRentalSimulation<SimulationFormValues>()
-      setRentalInitialValues(saved)
-    } else if (appSection === 'marchand_de_biens') {
-      const saved = loadPropertyFlippingSimulation<MarchandDeBiensValues>()
-      setPropertyFlippingInitialValues(saved)
+  // La saisie en cours est relue AVANT de monter le panneau : relue après, le
+  // panneau démarrait sur d'anciennes valeurs et écrasait la sauvegarde.
+  const goToSection = (section: AppSection) => {
+    if (section === appSection) return
+    if (section === 'investissement_locatif') {
+      setRentalInitialValues(loadRentalSimulation<SimulationFormValues>())
+    } else if (section === 'marchand_de_biens') {
+      setPropertyFlippingInitialValues(loadPropertyFlippingSimulation<MarchandDeBiensValues>())
     }
-    // Comparison panel doesn't need to load simulation data
-  }, [appSection])
+    setAppSection(section)
+  }
 
   // Handle opening simulation from comparison panel
   const handleOpenSimulation = (simulationData: SimulationFormValues | MarchandDeBiensValues, type: 'rental' | 'property-flipping', comparisonId?: string) => {
@@ -151,21 +151,21 @@ function App() {
             <button
               type="button"
               className={`section-tab ${appSection === 'investissement_locatif' ? 'section-tab-active' : ''}`}
-              onClick={() => setAppSection('investissement_locatif')}
+              onClick={() => goToSection('investissement_locatif')}
             >
               {strings.sectionInvestissementLocatif}
             </button>
             <button
               type="button"
               className={`section-tab ${appSection === 'marchand_de_biens' ? 'section-tab-active' : ''}`}
-              onClick={() => setAppSection('marchand_de_biens')}
+              onClick={() => goToSection('marchand_de_biens')}
             >
               {strings.sectionMarchandDeBiens}
             </button>
             <button
               type="button"
               className={`section-tab ${appSection === 'comparison' ? 'section-tab-active' : ''}`}
-              onClick={() => setAppSection('comparison')}
+              onClick={() => goToSection('comparison')}
             >
               {strings.comparisonPanel}
             </button>

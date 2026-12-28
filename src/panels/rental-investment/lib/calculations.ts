@@ -30,8 +30,8 @@ import type { ChargesBreakdown, YearlyChartPoint } from '../../../shared/types/c
 import type { SimulationFormValues, SimulationResults } from '../model/types'
 
 function getNotaryFees(purchasePrice: number, reducedNotaryFees?: boolean, notaryFeesOverride?: string): number {
-  if (notaryFeesOverride && notaryFeesOverride !== '') {
-    return Number(notaryFeesOverride) || 0
+  if (notaryFeesOverride && notaryFeesOverride.trim() !== '') {
+    return toNumber(notaryFeesOverride)
   }
   return purchasePrice * (reducedNotaryFees ? 0.03 : 0.08)
 }

@@ -1,5 +1,6 @@
 import React from 'react'
 import { HelpTip } from './HelpTip'
+import { normalizeNumericInput } from '../lib/format'
 
 /**
  * Une saisie est « invalide » si elle n'est pas vide et n'est pas un nombre
@@ -8,7 +9,7 @@ import { HelpTip } from './HelpTip'
  */
 export function isInvalidNumericInput(value: string): boolean {
   if (!value) return false
-  const normalized = value.replace(/[\s  ]/g, '').replace(',', '.')
+  const normalized = normalizeNumericInput(value)
   if (normalized === '' || normalized === '-' || normalized === '.') return true
   return !/^-?\d*\.?\d*$/.test(normalized) || !Number.isFinite(Number(normalized))
 }

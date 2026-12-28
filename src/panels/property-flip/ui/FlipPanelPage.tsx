@@ -10,6 +10,7 @@ import { MB_INITIAL, LOT_TYPES } from '../model/types'
 import { computeFlipResults } from '../lib/computeFlipResults'
 import { validateMarchandData } from '../model/validation'
 import { savePropertyFlippingSimulation, loadCurrentSimulationComparisonId } from '../../../shared/utils/storage'
+import { toNumber } from '../../../shared/lib/format'
 import { useComparisonStore } from '../../../shared/stores/useComparisonStore'
 import { MargeVatTable } from './sections/MargeVatTable'
 import { MbOperationResultTable, MbFiscalResultTable } from './sections/MbFiscalResultTable'
@@ -64,7 +65,7 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
   // Update values when initialValues prop changes (when switching back to this simulation type)
   useEffect(() => {
     if (initialValues && typeof initialValues === 'object') {
-      setValues(initialValues)
+      setValues({ ...MB_INITIAL, ...initialValues })
     }
   }, [initialValues])
 
@@ -272,8 +273,8 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
                     <span></span>
                   </div>
                   {values.apartments.map((lot) => {
-                    const sup = Number(lot.superficie) || 0
-                    const price = Number(lot.resalePrice) || 0
+                    const sup = toNumber(lot.superficie)
+                    const price = toNumber(lot.resalePrice)
                     const ppm = sup > 0 ? price / sup : 0
                     return (
                       <div key={lot.id} className="mb-lot-row">
@@ -391,7 +392,7 @@ export function FlipPanelPage({ locale, strings, initialValues, valuesRef }: Fli
                     onClick={() => setValues((prev) => ({
                       ...prev,
                       travauxDetailOpen: false,
-                      travauxHT: String((Number(prev.travaux55) || 0) + (Number(prev.travaux10) || 0) + (Number(prev.travaux20) || 0)),
+                      travauxHT: String(toNumber(prev.travaux55) + toNumber(prev.travaux10) + toNumber(prev.travaux20)),
                     }))}
                   >
                     ✕

@@ -734,7 +734,7 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
         title: strings.tableTitle,
         content:
           values.taxRegime !== 'none' ||
-          (values.resalePrice && Number(values.resalePrice) > 0 && values.resaleHoldingMonths && Number(values.resaleHoldingMonths) > 0) ? (
+          (toNumber(values.resalePrice) > 0 && toNumber(values.resaleHoldingMonths) > 0) ? (
             <div className="yearly-table-wrapper">
               <table className="yearly-table">
                 <thead>
