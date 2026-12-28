@@ -600,7 +600,7 @@ describe('LMNP réel — règles 2027 (LF 2027, art. 7)', () => {
   })
 })
 
-describe("taux d'amortissement du bâti (LMNP réel)", () => {
+describe("taux d'amortissement du bâti (LMNP réel et SCI IS)", () => {
   const base = {
     purchasePrice: '180000',
     ownFunds: '180000',
@@ -608,13 +608,14 @@ describe("taux d'amortissement du bâti (LMNP réel)", () => {
     feesAmortizeYear1: false,
   }
 
-  it('vide ou absent = 3,5 % en LMNP réel ; la SCI IS reste à 2,5 %', () => {
+  it('vide ou absent = 3,5 %, sinon le taux saisi, en LMNP réel comme en SCI IS', () => {
     const premier = (v: Partial<SimulationFormValues>) => computeYearlyTableData(makeValues({ ...base, ...v }))[0]
     expect(premier({ taxRegime: 'lmnp_reel', buildingDepreciationPercent: '' }).depreciation).toBeCloseTo(144000 * 0.035, 4)
     expect(premier({ taxRegime: 'lmnp_reel', buildingDepreciationPercent: undefined }).depreciation).toBeCloseTo(144000 * 0.035, 4)
     expect(premier({ taxRegime: 'lmnp_reel', buildingDepreciationPercent: '4' }).depreciation).toBeCloseTo(144000 * 0.04, 4)
     expect(premier({ taxRegime: 'lmnp_reel', buildingDepreciationPercent: '0' }).depreciation).toBe(0)
-    expect(premier({ taxRegime: 'sci_is', buildingDepreciationPercent: '4' }).depreciation).toBeCloseTo(144000 * 0.025, 4)
+    expect(premier({ taxRegime: 'sci_is', buildingDepreciationPercent: '' }).depreciation).toBeCloseTo(144000 * 0.035, 4)
+    expect(premier({ taxRegime: 'sci_is', buildingDepreciationPercent: '4' }).depreciation).toBeCloseTo(144000 * 0.04, 4)
   })
 
   it('exemple publié (180 k€, 4 %, résultat 5 000 €) : 5 000 € déduits et 760 € reportés, contre 3 600 € déduits et 2 160 € perdus en 2027', () => {
@@ -636,5 +637,14 @@ describe("taux d'amortissement du bâti (LMNP réel)", () => {
     expect(rows[9].depreciation).toBeCloseTo(14400 + 1000, 4)
     expect(rows[10].depreciation).toBeCloseTo(0, 4)
     expect(rows.reduce((s, r) => s + r.depreciation, 0)).toBeCloseTo(144000 + 10000, 4)
+  })
+
+  it('SCI IS : amortir plus vite baisse l’impôt sur les loyers mais augmente celui de la revente', () => {
+    const v = { ...base, taxRegime: 'sci_is' as const, resalePrice: '250000', resaleHoldingMonths: '120' }
+    const lent = computeYearlyTableData(makeValues({ ...v, buildingDepreciationPercent: '2,5' }))
+    const rapide = computeYearlyTableData(makeValues({ ...v, buildingDepreciationPercent: '3,5' }))
+    const loyers = (rows: typeof lent) => rows.reduce((s, r) => s + r.tax, 0)
+    expect(loyers(rapide)).toBeLessThan(loyers(lent))
+    expect(rapide[9].saleTax).toBeGreaterThan(lent[9].saleTax)
   })
 })

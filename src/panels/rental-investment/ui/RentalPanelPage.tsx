@@ -22,7 +22,7 @@ import {
   computeYearlyChartData,
   computeYearlyTableData,
 } from '../lib/calculations'
-import { LMNP_DEFAULT_BUILDING_RATE_PERCENT } from '../lib/constants'
+import { DEFAULT_BUILDING_RATE_PERCENT } from '../lib/constants'
 
 /** Structure par défaut : Ligne 1: Acquisition | Résultat | Ligne 2: Financement | Revenus | Charge | Ligne 3: Fiscalité | Projet revente | Ligne 4: Cash flow | Ligne 5: Détail | Ligne 6: Évolution crédit */
 const RENTAL_DEFAULT_ORDER = [
@@ -573,12 +573,12 @@ export function RentalPanelPage({ locale, strings, initialValues, valuesRef, uiM
             <FormField label={strings.marginalTaxRate} value={values.marginalTaxRate} onChange={handleChange('marginalTaxRate')} unit={strings.unitPercent} help={strings.helpTmi} invalidMessage={inv} />
             <FormField label={strings.socialChargesRate} value={values.socialChargesRate} onChange={handleChange('socialChargesRate')} unit={strings.unitPercent} help={strings.helpSocialCharges} invalidMessage={inv} />
             <FormField label={strings.corporateTaxRate} value={values.corporateTaxRate} onChange={handleChange('corporateTaxRate')} unit={strings.unitPercent} help={strings.helpCorporateTax} invalidMessage={inv} />
-            {(values.taxRegime === 'lmnp_reel' || values.taxRegime === 'lmnp_reel_2027') && (
+            {(values.taxRegime === 'lmnp_reel' || values.taxRegime === 'lmnp_reel_2027' || values.taxRegime === 'sci_is') && (
               <div>
                 <FormField label={strings.buildingDepreciationPercent} value={values.buildingDepreciationPercent ?? ''} onChange={handleChange('buildingDepreciationPercent')} unit={strings.unitPercent} help={strings.helpBuildingDepreciation} invalidMessage={inv} />
                 {!values.buildingDepreciationPercent && (
                   <span className="form-field-hint">
-                    {`auto : ${percentFormatter.format(LMNP_DEFAULT_BUILDING_RATE_PERCENT / 100)}`}
+                    {`auto : ${percentFormatter.format(DEFAULT_BUILDING_RATE_PERCENT / 100)}`}
                   </span>
                 )}
               </div>

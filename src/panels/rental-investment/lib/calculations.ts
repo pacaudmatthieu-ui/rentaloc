@@ -2,11 +2,10 @@ import type { TaxRegime } from '../../../shared/types'
 import { toNumber } from '../../../shared/lib/format'
 import {
   LAND_PERCENT,
-  BUILDING_DEPRECIATION_RATE,
   FURNITURE_DEPRECIATION_RATE,
   BAILLEUR_PRIVE_BUILDING_RATE,
   BAILLEUR_PRIVE_TAX_CAP_EUR,
-  LMNP_DEFAULT_BUILDING_RATE_PERCENT,
+  DEFAULT_BUILDING_RATE_PERCENT,
   LMNP_2027_BUILDING_RATE_CAP,
   LMNP_2027_BUILDING_CAP_EUR,
 } from './constants'
@@ -59,7 +58,7 @@ export function computeDepreciationForYear(
   taxRegime: TaxRegime,
   yearIndex: number,
   feesAmortizeYear1: boolean,
-  lmnpBuildingRate: number = LMNP_DEFAULT_BUILDING_RATE_PERCENT / 100,
+  buildingRate: number = DEFAULT_BUILDING_RATE_PERCENT / 100,
 ): { building: number; furniture: number; acquisitionFees: number; total: number; deductible: number } {
   const buildingBaseFull =
     (purchasePrice + notaryFees + agencyFees + renovationBudget) *
@@ -80,7 +79,6 @@ export function computeDepreciationForYear(
     case 'lmnp_reel_2027':
     case 'sci_is': {
       const buildingBase = useFeesYear1 ? buildingBaseWithoutFees : buildingBaseFull
-      const buildingRate = isLmnpReel(taxRegime) ? lmnpBuildingRate : BUILDING_DEPRECIATION_RATE
       building = buildingBase * linearShare(buildingRate, yearIndex)
       if (taxRegime === 'lmnp_reel_2027') {
         // LF 2027 : amortissement de l'immeuble déductible dans la limite de
@@ -272,8 +270,8 @@ type EngineInputs = {
   annualCFE: number
   /** Frais de comptabilité annuels (LMNP réel, SCI IS) */
   annualAccountingFees: number
-  /** Taux d'amortissement du bâti en LMNP réel (fraction) */
-  lmnpBuildingRate: number
+  /** Taux d'amortissement du bâti en LMNP réel et SCI IS (fraction) */
+  buildingRate: number
 }
 
 function parseInputs(values: SimulationFormValues): EngineInputs {
@@ -347,11 +345,11 @@ function parseInputs(values: SimulationFormValues): EngineInputs {
     resaleFeesRate: toNumber(values.resaleFeesPercent ?? '') / 100,
     annualCFE: toNumber(values.annualCFE ?? ''),
     annualAccountingFees: toNumber(values.annualAccountingFees ?? ''),
-    lmnpBuildingRate:
+    buildingRate:
       Math.max(
         0,
         (values.buildingDepreciationPercent ?? '').trim() === ''
-          ? LMNP_DEFAULT_BUILDING_RATE_PERCENT
+          ? DEFAULT_BUILDING_RATE_PERCENT
           : toNumber(values.buildingDepreciationPercent ?? ''),
       ) / 100,
   }
@@ -707,7 +705,7 @@ function simulateYears(inputs: EngineInputs, numYears: number): EngineYearRow[] 
       inputs.taxRegime,
       y,
       inputs.feesAmortizeYear1,
-      inputs.lmnpBuildingRate,
+      inputs.buildingRate,
     )
 
     const fiscal = applyFiscalYear(

@@ -68,8 +68,8 @@ opt-in RGPD, PDF, pack réalisme, charges sans pré-remplissage, estimateur trav
   hors terrain, 10 000 €/an/foyer), aucun report des amortissements non déduits
   (plus de réserve 39 C), mobilier hors plafond, PV : réintégration des seuls
   amortissements déduits. Constantes dans `lib/constants.ts`.
-- Taux d'amortissement du bâti en LMNP réel : champ `buildingDepreciationPercent`
-  (vide = 3,5 %, hypothèse à valider par un comptable) ; SCI IS reste à 2,5 %.
+- Taux d'amortissement du bâti en LMNP réel et SCI IS : champ `buildingDepreciationPercent`
+  (vide = 3,5 %, hypothèse à valider par un comptable).
   Amortissement linéaire arrêté à 100 % (bâti et mobilier). Dans le tableau :
   `depreciation` = calculé, `depreciationUsed` = déduit, `depreciationLost` = perdu.
 - `src/panels/property-flip/lib/computeFlipResults.ts` — moteur MDB unifié
